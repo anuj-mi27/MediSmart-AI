@@ -12,6 +12,10 @@ export function normalizePhone(phone: string): string {
     return `+${cleaned.slice(1).replace(/\D/g, '')}`;
   }
   const digits = cleaned.replace(/\D/g, '');
+  // Handle Indian 11-digit national format (0XXXXXXXXXX where mobile starts with 6-9)
+  if (digits.length === 11 && /^0[6-9]\d{9}$/.test(digits)) {
+    return `+91${digits.slice(1)}`;
+  }
   // Default 10-digit North American numbers to +1 if no country code given; otherwise +<digits>
   if (digits.length === 10) {
     return `+1${digits}`;

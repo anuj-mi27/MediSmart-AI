@@ -749,6 +749,25 @@ export async function sendPhoneOtpForUser(
     }
   }
 
+  if (env.NODE_ENV !== 'test') {
+    const latestOtp = await prisma.phoneVerification.findFirst({
+      where: { userId: user.id },
+      orderBy: { createdAt: 'desc' },
+      select: { createdAt: true },
+    });
+    if (latestOtp) {
+      const elapsedSeconds = Math.floor((Date.now() - latestOtp.createdAt.getTime()) / 1000);
+      if (elapsedSeconds < 60) {
+        const waitSeconds = 60 - elapsedSeconds;
+        throw new AppError(
+          429,
+          `Please wait ${waitSeconds} seconds before requesting a new verification code.`,
+          'OTP_RESEND_COOLDOWN'
+        );
+      }
+    }
+  }
+
   const otp = generateNumericOtp(6);
   const otpHash = hashOtp(user.id, otp);
   const expiresAt = new Date(Date.now() + env.PHONE_OTP_TTL_MINUTES * 60 * 1000);
@@ -786,6 +805,7 @@ export async function sendPhoneOtpForUser(
 
   return {
     message: `A 6-digit verification code has been sent to your phone number (expires in ${env.PHONE_OTP_TTL_MINUTES} minutes).`,
+    cooldownSeconds: 60,
     devMockProvider: delivery.provider === 'dev-mock' && env.NODE_ENV !== 'production',
   };
 }

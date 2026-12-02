@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { AlertCircle, Lock } from 'lucide-react';
 import { PasswordInput } from '../components/auth/PasswordInput';
 import { Badge } from '../components/ui/Badge';
@@ -19,12 +19,16 @@ interface LoginErrors {
 export function LoginPage() {
   useDocumentTitle('Login');
   const navigate = useNavigate();
-  const { setUser } = useAuth();
+  const location = useLocation();
+  const { setUser, refreshSession } = useAuth();
+  const routeState = (location.state ?? {}) as { from?: string; sessionExpired?: boolean };
 
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<LoginErrors>({});
-  const [serverError, setServerError] = useState<string | null>(null);
+  const [serverError, setServerError] = useState<string | null>(
+    routeState.sessionExpired ? 'Your session has expired. Please sign in again.' : null
+  );
   const [needsEmailVerification, setNeedsEmailVerification] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -48,6 +52,7 @@ export function LoginPage() {
     try {
       const response = await authApi.login({ email: email.trim(), password });
       setUser(response.user);
+      await refreshSession();
 
       if (!response.user.emailVerified) {
         navigate('/verify-pending', { replace: true });

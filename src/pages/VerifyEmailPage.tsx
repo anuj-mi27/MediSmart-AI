@@ -68,7 +68,7 @@ function verifyOnce(cacheKey: string, runner: () => Promise<AuthActionResponse>)
 export function VerifyEmailPage() {
   useDocumentTitle('Email Verification');
   const [searchParams] = useSearchParams();
-  const { user, setUser } = useAuth();
+  const { user, refreshSession, setUser } = useAuth();
 
   const token = searchParams.get('token')?.trim() ?? '';
   const code = searchParams.get('code')?.trim() ?? '';
@@ -111,9 +111,11 @@ export function VerifyEmailPage() {
       : () => authApi.verifyEmail(token);
 
     verifyOnce(cacheKey, runner)
-      .then((res) => {
+      .then(async (res) => {
         if (!active) return;
         setUser(res.user);
+        await refreshSession();
+        if (!active) return;
         setStatus('success');
         setMessage('Your email address has been verified.');
       })
@@ -130,7 +132,7 @@ export function VerifyEmailPage() {
     return () => {
       active = false;
     };
-  }, [resolvedError, hasVerificationInput, hasSupabaseCallback, token, code, tokenHash, otpType, setUser]);
+  }, [resolvedError, hasVerificationInput, hasSupabaseCallback, token, code, tokenHash, otpType, refreshSession, setUser]);
 
   return (
     <Card padding="lg" className="text-center shadow-sm">

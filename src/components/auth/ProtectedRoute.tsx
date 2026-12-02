@@ -15,15 +15,21 @@ export function ProtectedRoute({
   requireVerified = false,
   allowedRoles,
 }: ProtectedRouteProps) {
-  const { user, isLoading } = useAuth();
+  const { user, isLoading, hasActiveSession, sessionExpired } = useAuth();
   const location = useLocation();
 
   if (isLoading) {
     return <LoadingSpinner label="Checking authentication status..." />;
   }
 
-  if (!user) {
-    return <Navigate to="/login" state={{ from: location.pathname }} replace />;
+  if (!user || !hasActiveSession) {
+    return (
+      <Navigate
+        to="/login"
+        state={{ from: location.pathname, sessionExpired }}
+        replace
+      />
+    );
   }
 
   if (requireVerified && (!user.emailVerified || !user.phoneVerified || user.accountStatus !== 'ACTIVE')) {

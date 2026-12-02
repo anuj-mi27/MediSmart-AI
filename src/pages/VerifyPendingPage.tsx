@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import { Link } from 'react-router-dom';
+import { Link, useLocation } from 'react-router-dom';
 import { CheckCircle2, Mail, Phone, RefreshCw, ShieldAlert } from 'lucide-react';
 import { DevOutboxPanel } from '../components/auth/DevOutboxPanel';
 import { Badge } from '../components/ui/Badge';
@@ -10,19 +10,34 @@ import { useAuth } from '../context/AuthContext';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { ApiRequestError, authApi } from '../services/authApi';
 
+interface VerifyPendingLocationState {
+  justRegistered?: boolean;
+  pendingEmail?: string;
+  pendingRole?: 'PATIENT' | 'DOCTOR' | 'ADMIN';
+  doctorVerificationStatus?: string;
+  message?: string;
+}
+
 export function VerifyPendingPage() {
   useDocumentTitle('Verify Your Account');
-  const { user } = useAuth();
+  const { user, hasActiveSession } = useAuth();
+  const location = useLocation();
+  const state = (location.state ?? {}) as VerifyPendingLocationState;
 
-  const [emailInput, setEmailInput] = useState(user?.email ?? '');
+  const displayEmail = user?.email ?? state.pendingEmail ?? '';
+  const displayRole = user?.role ?? state.pendingRole;
+  const displayDoctorStatus =
+    user?.doctorProfile?.verificationStatus ?? state.doctorVerificationStatus ?? 'PENDING';
+
+  const [emailInput, setEmailInput] = useState(displayEmail);
   const [isSending, setIsSending] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
-    null
+    state.message ? { type: 'success', message: state.message } : null
   );
 
   const handleResend = async (e: FormEvent) => {
     e.preventDefault();
-    const targetEmail = (user?.email ?? emailInput).trim();
+    const targetEmail = (displayEmail || emailInput).trim();
     if (!targetEmail) {
       setFeedback({ type: 'error', message: 'Please enter your email address.' });
       return;
@@ -72,7 +87,7 @@ export function VerifyPendingPage() {
             <div>
               <p className="text-sm font-semibold text-slate-900">1. Email Verification</p>
               <p className="text-xs text-slate-500">
-                {user?.email ? `Sent to ${user.email}` : 'Click the secure link in your inbox'}
+                {displayEmail ? `Sent to ${displayEmail}` : 'Click the secure link in your inbox'}
               </p>
             </div>
           </div>
@@ -97,13 +112,12 @@ export function VerifyPendingPage() {
           </Badge>
         </div>
 
-        {user?.role === 'DOCTOR' && (
+        {displayRole === 'DOCTOR' && (
           <div className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-white p-3.5 text-xs text-slate-600">
             <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-navy-700" aria-hidden="true" />
             <span>
-              <strong>Clinician Review Status:</strong>{' '}
-              {user.doctorProfile?.verificationStatus ?? 'PENDING'} — Clinical privileges remain
-              locked until administrator verification in Phase 3.
+              <strong>Clinician Review Status:</strong> {displayDoctorStatus} — Clinical privileges
+              remain locked until administrator verification.
             </span>
           </div>
         )}
@@ -153,13 +167,13 @@ export function VerifyPendingPage() {
       )}
 
       <div className="mt-5 flex flex-col gap-3 sm:flex-row">
-        {user ? (
+        {user && hasActiveSession && user.emailVerified ? (
           <Button variant="primary" to="/verify-phone" fullWidth>
             Continue to Phone OTP Verification
           </Button>
         ) : (
           <Button variant="primary" to="/login" fullWidth>
-            Sign In to Verify Phone
+            Sign In After Confirming Email
           </Button>
         )}
       </div>

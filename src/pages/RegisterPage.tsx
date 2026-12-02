@@ -151,11 +151,23 @@ export function RegisterPage({ defaultRole }: { defaultRole?: RegistrationRole }
               acceptTerms: true,
             });
 
-      setUser(response.user);
+      // Only populate authenticated user state if Supabase returned an active session.
+      // When email confirmation is enabled, session is null until the user clicks the email link.
+      const { getSupabaseAccessToken } = await import('../lib/supabase');
+      const token = await getSupabaseAccessToken();
+      if (token) {
+        setUser(response.user);
+      } else {
+        setUser(null);
+      }
+
       navigate('/verify-pending', {
         replace: true,
         state: {
           justRegistered: true,
+          pendingEmail: response.user.email,
+          pendingRole: response.user.role,
+          doctorVerificationStatus: response.user.doctorProfile?.verificationStatus,
           message: response.message,
         },
       });

@@ -559,4 +559,44 @@ describe('MediSmart AI Phase 2 — Authentication, Verification & RBAC', () => {
     });
     expect(conflictRes.status).toBe(409);
   });
+
+  it('requires authentication on phone OTP endpoints, normalizes Indian numbers, and prevents phone hijacking', async () => {
+    const unauthSend = await request(app).post('/api/auth/send-phone-otp').send({});
+    expect(unauthSend.status).toBe(401);
+    expect(unauthSend.body.error.code).toBe('UNAUTHORIZED');
+
+    const unauthVerify = await request(app).post('/api/auth/verify-phone-otp').send({ otp: '123456' });
+    expect(unauthVerify.status).toBe(401);
+
+    const agentA = request.agent(app);
+    const regA = await agentA.post('/api/auth/register/patient').send({
+      fullName: 'Aarav Sharma',
+      email: 'aarav.sharma@example.com',
+      phone: '07240906639',
+      password: STRONG_PW,
+      confirmPassword: STRONG_PW,
+      acceptTerms: true,
+    });
+    expect(regA.status).toBe(201);
+    expect(regA.body.user.phone).toBe('+917240906639');
+
+    const agentB = request.agent(app);
+    const regB = await agentB.post('/api/auth/register/patient').send({
+      fullName: 'Priya Nair',
+      email: 'priya.nair@example.com',
+      phone: '+91 9876543210',
+      password: STRONG_PW,
+      confirmPassword: STRONG_PW,
+      acceptTerms: true,
+    });
+    expect(regB.status).toBe(201);
+
+    // User B cannot send OTP to User A's phone number
+    const hijackRes = await agentB
+      .post('/api/auth/send-phone-otp')
+      .set('X-CSRF-Token', regB.body.csrfToken)
+      .send({ phone: '+917240906639' });
+    expect(hijackRes.status).toBe(409);
+    expect(hijackRes.body.error.code).toBe('PHONE_UNAVAILABLE');
+  });
 });

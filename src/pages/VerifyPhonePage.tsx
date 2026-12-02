@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { useNavigate } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, Phone, Send, ShieldCheck } from 'lucide-react';
 import { DevOutboxPanel } from '../components/auth/DevOutboxPanel';
@@ -12,33 +12,54 @@ import { useDocumentTitle } from '../hooks/useDocumentTitle';
 import { ApiRequestError, authApi } from '../services/authApi';
 import { isValidPhone } from '../utils/validation';
 
+const OTP_COOLDOWN_SECONDS = 60;
+
 export function VerifyPhonePage() {
   useDocumentTitle('Phone OTP Verification');
   const navigate = useNavigate();
-  const { user, isLoading, setUser } = useAuth();
+  const { user, isLoading, hasActiveSession, sessionExpired, refreshSession, setUser } = useAuth();
 
   const [phone, setPhone] = useState(user?.phone ?? '');
   const [otp, setOtp] = useState('');
   const [otpSent, setOtpSent] = useState(false);
+  const [cooldownSeconds, setCooldownSeconds] = useState(0);
   const [devMockActive, setDevMockActive] = useState(false);
   const [sendingOtp, setSendingOtp] = useState(false);
   const [verifyingOtp, setVerifyingOtp] = useState(false);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
 
+  useEffect(() => {
+    if (user?.phone && !phone) {
+      setPhone(user.phone);
+    }
+  }, [user?.phone, phone]);
+
+  useEffect(() => {
+    if (cooldownSeconds <= 0) return;
+    const timer = window.setInterval(() => {
+      setCooldownSeconds((prev) => (prev <= 1 ? 0 : prev - 1));
+    }, 1000);
+    return () => window.clearInterval(timer);
+  }, [cooldownSeconds]);
+
   if (isLoading) {
-    return <LoadingSpinner label="Loading verification state..." />;
+    return <LoadingSpinner label="Checking authentication session..." />;
   }
 
-  if (!user) {
+  if (!user || !hasActiveSession) {
     return (
       <Card padding="lg" className="text-center shadow-sm">
-        <Badge variant="amber">Session Required</Badge>
+        <Badge variant="amber">
+          {sessionExpired ? 'Session Expired' : 'Session Required'}
+        </Badge>
         <h1 className="mt-3 font-display text-2xl font-bold text-slate-900">
-          Sign in to verify your phone
+          {sessionExpired ? 'Your session has expired' : 'Sign in to verify your phone'}
         </h1>
         <p className="mt-2 text-sm text-slate-600">
-          Phone OTP verification requires an active MediSmart AI session.
+          {sessionExpired
+            ? 'For your security, please sign in again before requesting a phone verification OTP.'
+            : 'Phone OTP verification requires an active, email-confirmed MediSmart AI session.'}
         </p>
         <div className="mt-6 flex justify-center gap-3">
           <Button variant="primary" to="/login">
@@ -46,6 +67,25 @@ export function VerifyPhonePage() {
           </Button>
           <Button variant="outline" to="/register">
             Register
+          </Button>
+        </div>
+      </Card>
+    );
+  }
+
+  if (!user.emailVerified) {
+    return (
+      <Card padding="lg" className="text-center shadow-sm">
+        <Badge variant="amber">Email Verification Required</Badge>
+        <h1 className="mt-3 font-display text-2xl font-bold text-slate-900">
+          Verify your email first
+        </h1>
+        <p className="mt-2 text-sm text-slate-600">
+          Please confirm your email address ({user.email}) before completing phone OTP verification.
+        </p>
+        <div className="mt-6 flex justify-center gap-3">
+          <Button variant="primary" to="/verify-pending">
+            Go to Email Verification
           </Button>
         </div>
       </Card>
@@ -89,14 +129,20 @@ export function VerifyPhonePage() {
     try {
       const res = await authApi.sendPhoneOtp(targetPhone);
       setOtpSent(true);
+      setCooldownSeconds(OTP_COOLDOWN_SECONDS);
       setDevMockActive(Boolean(res.devMockProvider));
       setStatusMessage(res.message);
     } catch (err) {
-      setErrorMessage(
-        err instanceof ApiRequestError
-          ? err.message
-          : 'Unable to send OTP right now. Please try again.'
-      );
+      if (err instanceof ApiRequestError && err.status === 401) {
+        await refreshSession();
+        setErrorMessage('Your session has expired. Please sign in again to request an OTP.');
+      } else {
+        setErrorMessage(
+          err instanceof ApiRequestError
+            ? err.message
+            : 'Unable to send OTP right now. Please try again.'
+        );
+      }
     } finally {
       setSendingOtp(false);
     }
@@ -119,11 +165,16 @@ export function VerifyPhonePage() {
       setUser(res.user);
       navigate(res.user.emailVerified ? '/auth-success' : '/verify-pending', { replace: true });
     } catch (err) {
-      setErrorMessage(
-        err instanceof ApiRequestError
-          ? err.message
-          : 'Invalid or expired verification code.'
-      );
+      if (err instanceof ApiRequestError && err.status === 401) {
+        await refreshSession();
+        setErrorMessage('Your session has expired. Please sign in again to verify your phone.');
+      } else {
+        setErrorMessage(
+          err instanceof ApiRequestError
+            ? err.message
+            : 'Invalid or expired verification code.'
+        );
+      }
     } finally {
       setVerifyingOtp(false);
     }
@@ -193,11 +244,15 @@ export function VerifyPhonePage() {
           variant={otpSent ? 'outline' : 'primary'}
           size="md"
           isLoading={sendingOtp}
-          disabled={verifyingOtp}
+          disabled={verifyingOtp || cooldownSeconds > 0}
           leftIcon={<Send className="h-4 w-4" aria-hidden="true" />}
           fullWidth
         >
-          {otpSent ? 'Resend 6-Digit OTP' : 'Send 6-Digit OTP'}
+          {cooldownSeconds > 0
+            ? `Resend OTP in ${cooldownSeconds}s`
+            : otpSent
+              ? 'Resend 6-Digit OTP'
+              : 'Send 6-Digit OTP'}
         </Button>
       </form>
 
