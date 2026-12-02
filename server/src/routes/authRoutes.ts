@@ -7,8 +7,6 @@ import {
   passwordResetRateLimiter,
   registerRateLimiter,
   resendVerificationLimiter,
-  sendOtpRateLimiter,
-  verifyOtpRateLimiter,
 } from '../middleware/rateLimiters.js';
 import { requireCsrfToken } from '../middleware/security.js';
 import {
@@ -18,16 +16,12 @@ import {
   registerDoctor,
   registerPatient,
   requestPasswordReset,
-  resendPhoneOtpForUser,
   resendVerificationEmail,
   resetPasswordWithToken,
-  sendPhoneOtpForUser,
   toPublicUserDto,
   verifyEmailToken,
-  verifyPhoneOtpForUser,
 } from '../services/authService.js';
 import { getDevOnlyEmailOutbox } from '../services/emailService.js';
-import { getDevOnlySmsOutbox } from '../services/smsService.js';
 import {
   doctorRegisterSchema,
   forgotPasswordSchema,
@@ -36,9 +30,7 @@ import {
   registerCheckSchema,
   resendVerificationSchema,
   resetPasswordSchema,
-  sendPhoneOtpSchema,
   verifyEmailSchema,
-  verifyPhoneOtpSchema,
 } from '../validation/authSchemas.js';
 
 export const authRouter = Router();
@@ -138,64 +130,6 @@ authRouter.post('/resend-verification', resendVerificationLimiter, async (req, r
   }
 });
 
-authRouter.post(
-  '/send-phone-otp',
-  requireAuth,
-  requireCsrfToken,
-  sendOtpRateLimiter,
-  async (req, res, next) => {
-    try {
-      const input = sendPhoneOtpSchema.parse(req.body ?? {});
-      const result = await sendPhoneOtpForUser(
-        { userId: req.authUser!.id, phone: input.phone },
-        req
-      );
-      res.status(200).json(result);
-    } catch (err) {
-      next(err);
-    }
-  }
-);
-
-authRouter.post(
-  '/resend-phone-otp',
-  requireAuth,
-  requireCsrfToken,
-  sendOtpRateLimiter,
-  async (req, res, next) => {
-    try {
-      const input = sendPhoneOtpSchema.parse(req.body ?? {});
-      const result = await resendPhoneOtpForUser(
-        { userId: req.authUser!.id, phone: input.phone },
-        req
-      );
-      res.status(200).json(result);
-    } catch (err) {
-      next(err);
-    }
-  }
-);
-
-authRouter.post(
-  '/verify-phone-otp',
-  requireAuth,
-  requireCsrfToken,
-  verifyOtpRateLimiter,
-  async (req, res, next) => {
-    try {
-      const input = verifyPhoneOtpSchema.parse(req.body);
-      const result = await verifyPhoneOtpForUser(
-        { userId: req.authUser!.id, otp: input.otp },
-        req,
-        res
-      );
-      res.status(200).json(result);
-    } catch (err) {
-      next(err);
-    }
-  }
-);
-
 authRouter.post('/forgot-password', passwordResetRateLimiter, async (req, res, next) => {
   try {
     const input = forgotPasswordSchema.parse(req.body);
@@ -228,13 +162,6 @@ if (env.NODE_ENV === 'development') {
         subject: item.subject,
         kind: item.kind,
         actionUrl: item.actionUrl,
-        createdAt: item.createdAt,
-        devOnlyNotice: item.devOnlyNotice,
-      })),
-      smsOtps: getDevOnlySmsOutbox().map((item) => ({
-        id: item.id,
-        phoneMasked: item.phoneMasked,
-        otp: item.otp,
         createdAt: item.createdAt,
         devOnlyNotice: item.devOnlyNotice,
       })),

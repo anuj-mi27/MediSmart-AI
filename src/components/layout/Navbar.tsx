@@ -48,7 +48,7 @@ export function Navbar() {
   };
 
   const accountDestination =
-    user && (!user.emailVerified || !user.phoneVerified)
+    user && !user.emailVerified
       ? '/verify-pending'
       : user?.role === 'PATIENT'
         ? '/patient/dashboard'

@@ -14,13 +14,10 @@ const envSchema = z.object({
 
   SESSION_SECRET: z.string().optional().default(''),
   TOKEN_HMAC_SECRET: z.string().optional().default(''),
-  OTP_HMAC_SECRET: z.string().optional().default(''),
 
   SESSION_TTL_HOURS: z.coerce.number().int().positive().default(24),
   SESSION_ROTATE_MINUTES: z.coerce.number().int().positive().default(15),
   EMAIL_VERIFICATION_TTL_MINUTES: z.coerce.number().int().positive().default(30),
-  PHONE_OTP_TTL_MINUTES: z.coerce.number().int().positive().default(10),
-  PHONE_OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
   PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().positive().default(20),
   CROSS_SITE_COOKIES: z
     .string()
@@ -36,11 +33,6 @@ const envSchema = z.object({
   SMTP_USER: z.string().optional().default(''),
   SMTP_PASS: z.string().optional().default(''),
   EMAIL_FROM: z.string().default('MediSmart AI <no-reply@medismart-ai.example>'),
-
-  SMS_PROVIDER: z.enum(['dev-mock', 'fast2sms']).default('dev-mock'),
-  FAST2SMS_API_KEY: z.string().optional().default(''),
-  FAST2SMS_OTP_ID: z.string().optional().default(''),
-  FAST2SMS_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
 
   // AI Health Assistant Provider Configuration (Backend-only secrets)
   AI_PROVIDER: z.enum(['gemini', 'openai', 'anthropic']).default('gemini'),
@@ -117,9 +109,6 @@ if (!nonEmptySecret.safeParse(env.SESSION_SECRET).success) {
 }
 if (!nonEmptySecret.safeParse(env.TOKEN_HMAC_SECRET).success) {
   missingCriticalEnvVars.push('TOKEN_HMAC_SECRET (min 32 chars)');
-}
-if (!nonEmptySecret.safeParse(env.OTP_HMAC_SECRET).success) {
-  missingCriticalEnvVars.push('OTP_HMAC_SECRET (min 32 chars)');
 }
 
 if (missingCriticalEnvVars.length > 0) {

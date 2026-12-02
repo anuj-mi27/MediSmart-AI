@@ -167,6 +167,8 @@ export function RegisterPage({ defaultRole }: { defaultRole?: RegistrationRole }
           justRegistered: true,
           pendingEmail: response.user.email,
           pendingRole: response.user.role,
+          patientCode: response.user.patientCode,
+          doctorCode: response.user.doctorProfile?.doctorCode,
           doctorVerificationStatus: response.user.doctorProfile?.verificationStatus,
           message: response.message,
         },
@@ -449,8 +451,8 @@ export function RegisterPage({ defaultRole }: { defaultRole?: RegistrationRole }
             />
             <span className="text-xs leading-relaxed text-slate-600">
               I agree to the MediSmart AI <strong>Terms of Service</strong> and{' '}
-              <strong>Privacy Policy</strong>, and consent to receiving verification emails and SMS
-              OTPs for account security.
+              <strong>Privacy Policy</strong>, and consent to receiving verification emails for
+              account security.
             </span>
           </label>
           {errors.acceptTerms && (

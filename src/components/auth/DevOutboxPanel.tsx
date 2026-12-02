@@ -91,30 +91,6 @@ export function DevOutboxPanel({ filterKind }: { filterKind?: 'emails' | 'sms' }
             </div>
           )}
 
-          {filterKind !== 'emails' && (
-            <div>
-              <p className="font-semibold text-amber-900">
-                Recent Dev Mock SMS OTPs ({outbox.smsOtps.length})
-              </p>
-              {outbox.smsOtps.length === 0 ? (
-                <p className="mt-1 text-amber-700">No mock SMS OTPs generated yet.</p>
-              ) : (
-                <ul className="mt-1.5 space-y-2">
-                  {outbox.smsOtps.slice(0, 3).map((sms) => (
-                    <li
-                      key={sms.id}
-                      className="flex items-center justify-between rounded-lg border border-amber-200 bg-white p-2.5 text-slate-700"
-                    >
-                      <span>To: {sms.phoneMasked}</span>
-                      <span className="rounded bg-teal-50 px-2 py-0.5 font-mono text-sm font-bold text-teal-800">
-                        {sms.otp}
-                      </span>
-                    </li>
-                  ))}
-                </ul>
-              )}
-            </div>
-          )}
         </div>
       )}
     </div>

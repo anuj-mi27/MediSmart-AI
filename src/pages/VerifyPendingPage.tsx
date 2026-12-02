@@ -1,6 +1,6 @@
 import { useState, type FormEvent } from 'react';
 import { Link, useLocation } from 'react-router-dom';
-import { CheckCircle2, Mail, Phone, RefreshCw, ShieldAlert } from 'lucide-react';
+import { Check, CheckCircle2, Copy, IdCard, Mail, RefreshCw, ShieldAlert } from 'lucide-react';
 import { DevOutboxPanel } from '../components/auth/DevOutboxPanel';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
@@ -14,6 +14,8 @@ interface VerifyPendingLocationState {
   justRegistered?: boolean;
   pendingEmail?: string;
   pendingRole?: 'PATIENT' | 'DOCTOR' | 'ADMIN';
+  patientCode?: string | null;
+  doctorCode?: string | null;
   doctorVerificationStatus?: string;
   message?: string;
 }
@@ -26,14 +28,30 @@ export function VerifyPendingPage() {
 
   const displayEmail = user?.email ?? state.pendingEmail ?? '';
   const displayRole = user?.role ?? state.pendingRole;
+  const displayEntityId =
+    displayRole === 'DOCTOR'
+      ? user?.doctorProfile?.doctorCode ?? state.doctorCode ?? null
+      : user?.patientCode ?? state.patientCode ?? null;
   const displayDoctorStatus =
     user?.doctorProfile?.verificationStatus ?? state.doctorVerificationStatus ?? 'PENDING';
 
   const [emailInput, setEmailInput] = useState(displayEmail);
+  const [copiedId, setCopiedId] = useState(false);
   const [isSending, setIsSending] = useState(false);
   const [feedback, setFeedback] = useState<{ type: 'success' | 'error'; message: string } | null>(
     state.message ? { type: 'success', message: state.message } : null
   );
+
+  const handleCopyId = async () => {
+    if (!displayEntityId) return;
+    try {
+      await navigator.clipboard.writeText(displayEntityId);
+      setCopiedId(true);
+      window.setTimeout(() => setCopiedId(false), 2000);
+    } catch {
+      // Clipboard API unavailable
+    }
+  };
 
   const handleResend = async (e: FormEvent) => {
     e.preventDefault();
@@ -61,23 +79,63 @@ export function VerifyPendingPage() {
     }
   };
 
+  const dashboardPath =
+    displayRole === 'DOCTOR'
+      ? '/doctor/dashboard'
+      : displayRole === 'ADMIN'
+        ? '/admin/dashboard'
+        : '/patient/dashboard';
+
   return (
     <Card padding="lg" className="shadow-sm">
       <div className="border-b border-slate-100 pb-5">
         <Badge variant="amber" className="mb-2.5">
-          Verification Required
+          Email Verification Required
         </Badge>
         <h1 className="font-display text-2xl font-bold text-slate-900">
-          Complete your account verification
+          Verify your email address
         </h1>
         <p className="mt-1.5 text-sm leading-relaxed text-slate-600">
-          Before accessing protected MediSmart AI features, please verify both your email address
-          and phone number.
+          Please confirm your email address using the link sent to your inbox before accessing
+          your MediSmart AI portal.
         </p>
       </div>
 
-      {/* Checklist */}
-      <div className="mt-6 space-y-3">
+      {/* Generated Patient / Doctor ID */}
+      {displayEntityId && (
+        <div className="mt-5 rounded-xl border border-teal-200 bg-teal-50/60 p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <IdCard className="h-5 w-5 text-teal-700" aria-hidden="true" />
+              <div>
+                <p className="text-xs font-medium uppercase tracking-wider text-teal-800">
+                  {displayRole === 'DOCTOR' ? 'Your Doctor ID' : 'Your Patient ID'}
+                </p>
+                <p className="font-mono text-base font-bold text-slate-900">{displayEntityId}</p>
+              </div>
+            </div>
+            <Button
+              type="button"
+              variant="outline"
+              size="sm"
+              onClick={handleCopyId}
+              leftIcon={
+                copiedId ? (
+                  <Check className="h-3.5 w-3.5 text-emerald-600" aria-hidden="true" />
+                ) : (
+                  <Copy className="h-3.5 w-3.5" aria-hidden="true" />
+                )
+              }
+              className="bg-white"
+            >
+              {copiedId ? 'Copied' : 'Copy ID'}
+            </Button>
+          </div>
+        </div>
+      )}
+
+      {/* Verification Status */}
+      <div className="mt-5 space-y-3">
         <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
           <div className="flex items-center gap-3">
             <Mail
@@ -85,7 +143,7 @@ export function VerifyPendingPage() {
               aria-hidden="true"
             />
             <div>
-              <p className="text-sm font-semibold text-slate-900">1. Email Verification</p>
+              <p className="text-sm font-semibold text-slate-900">Email Verification</p>
               <p className="text-xs text-slate-500">
                 {displayEmail ? `Sent to ${displayEmail}` : 'Click the secure link in your inbox'}
               </p>
@@ -96,29 +154,18 @@ export function VerifyPendingPage() {
           </Badge>
         </div>
 
-        <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50/70 p-3.5">
-          <div className="flex items-center gap-3">
-            <Phone
-              className={`h-5 w-5 ${user?.phoneVerified ? 'text-emerald-600' : 'text-teal-600'}`}
-              aria-hidden="true"
-            />
-            <div>
-              <p className="text-sm font-semibold text-slate-900">2. Phone OTP Verification</p>
-              <p className="text-xs text-slate-500">Verify your mobile number via 6-digit SMS OTP</p>
-            </div>
-          </div>
-          <Badge variant={user?.phoneVerified ? 'emerald' : 'amber'}>
-            {user?.phoneVerified ? 'Verified' : 'Pending'}
-          </Badge>
-        </div>
-
         {displayRole === 'DOCTOR' && (
-          <div className="flex items-start gap-2.5 rounded-lg border border-slate-200 bg-white p-3.5 text-xs text-slate-600">
-            <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-navy-700" aria-hidden="true" />
-            <span>
-              <strong>Clinician Review Status:</strong> {displayDoctorStatus} — Clinical privileges
-              remain locked until administrator verification.
-            </span>
+          <div className="flex items-start justify-between gap-3 rounded-lg border border-slate-200 bg-white p-3.5 text-xs text-slate-600">
+            <div className="flex items-start gap-2.5">
+              <ShieldAlert className="mt-0.5 h-4 w-4 shrink-0 text-navy-700" aria-hidden="true" />
+              <span>
+                <strong>Doctor Approval Status:</strong> Clinical privileges remain restricted
+                until administrator credential review is approved.
+              </span>
+            </div>
+            <Badge variant={displayDoctorStatus === 'VERIFIED' ? 'emerald' : 'amber'}>
+              {displayDoctorStatus}
+            </Badge>
           </div>
         )}
       </div>
@@ -141,7 +188,7 @@ export function VerifyPendingPage() {
       {/* Resend email form */}
       {!user?.emailVerified && (
         <form onSubmit={handleResend} className="mt-6 space-y-3 border-t border-slate-100 pt-5">
-          {!user?.email && (
+          {!displayEmail && (
             <Input
               id="resend-email"
               label="Account Email"
@@ -168,8 +215,8 @@ export function VerifyPendingPage() {
 
       <div className="mt-5 flex flex-col gap-3 sm:flex-row">
         {user && hasActiveSession && user.emailVerified ? (
-          <Button variant="primary" to="/verify-phone" fullWidth>
-            Continue to Phone OTP Verification
+          <Button variant="primary" to={dashboardPath} fullWidth>
+            Continue to Dashboard
           </Button>
         ) : (
           <Button variant="primary" to="/login" fullWidth>
@@ -178,7 +225,7 @@ export function VerifyPendingPage() {
         )}
       </div>
 
-      <DevOutboxPanel />
+      <DevOutboxPanel filterKind="emails" />
 
       <div className="mt-6 border-t border-slate-100 pt-4 text-center text-xs text-slate-500">
         Need help?{' '}

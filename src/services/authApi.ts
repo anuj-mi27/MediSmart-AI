@@ -20,7 +20,9 @@ export interface AuthUser {
   emailVerified: boolean;
   phoneVerified: boolean;
   accountStatus: AccountStatus;
+  patientCode?: string | null;
   doctorProfile: {
+    doctorCode?: string | null;
     specialization: string;
     qualification: string;
     medicalRegistrationNumber: string;
@@ -65,13 +67,6 @@ export interface DevOutboxResponse {
     subject: string;
     kind: 'EMAIL_VERIFICATION' | 'PASSWORD_RESET';
     actionUrl: string;
-    createdAt: string;
-    devOnlyNotice: string;
-  }>;
-  smsOtps: Array<{
-    id: string;
-    phoneMasked: string;
-    otp: string;
     createdAt: string;
     devOnlyNotice: string;
   }>;
@@ -340,38 +335,6 @@ export const authApi = {
       message:
         'If an unverified account matches that email address, a new confirmation link has been sent.',
     };
-  },
-
-  sendPhoneOtp(phone?: string): Promise<{ message: string; cooldownSeconds?: number; devMockProvider?: boolean }> {
-    return apiFetch<{ message: string; cooldownSeconds?: number; devMockProvider?: boolean }>(
-      '/api/auth/send-phone-otp',
-      {
-        method: 'POST',
-        includeCsrf: true,
-        body: phone ? { phone } : {},
-      }
-    );
-  },
-
-  resendPhoneOtp(phone?: string): Promise<{ message: string; cooldownSeconds?: number; devMockProvider?: boolean }> {
-    return apiFetch<{ message: string; cooldownSeconds?: number; devMockProvider?: boolean }>(
-      '/api/auth/resend-phone-otp',
-      {
-        method: 'POST',
-        includeCsrf: true,
-        body: phone ? { phone } : {},
-      }
-    );
-  },
-
-  async verifyPhoneOtp(otp: string): Promise<AuthActionResponse> {
-    const res = await apiFetch<AuthActionResponse>('/api/auth/verify-phone-otp', {
-      method: 'POST',
-      includeCsrf: true,
-      body: { otp },
-    });
-    if (res.csrfToken) setCsrfToken(res.csrfToken);
-    return res;
   },
 
   async forgotPassword(email: string): Promise<{ message: string }> {

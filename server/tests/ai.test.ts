@@ -13,7 +13,6 @@ const { createApp } = await import('../src/app.js');
 const { env } = await import('../src/config/env.js');
 const { prisma } = await import('../src/config/prisma.js');
 const { clearDevOnlyEmailOutbox } = await import('../src/services/emailService.js');
-const { clearDevOnlySmsOutbox } = await import('../src/services/smsService.js');
 const { hashPassword } = await import('../src/utils/crypto.js');
 
 const app = createApp();
@@ -21,7 +20,6 @@ const STRONG_PW = 'AiAssistant!2026';
 
 async function resetDatabase() {
   clearDevOnlyEmailOutbox();
-  clearDevOnlySmsOutbox();
   await prisma.auditLog.deleteMany();
   await prisma.adminNotification.deleteMany();
   await prisma.doctorNotification.deleteMany();

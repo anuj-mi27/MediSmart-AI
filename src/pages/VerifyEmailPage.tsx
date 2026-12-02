@@ -160,13 +160,18 @@ export function VerifyEmailPage() {
           <p className="mt-2 text-sm leading-relaxed text-slate-600">{message}</p>
 
           <div className="mt-7 flex flex-col justify-center gap-3 sm:flex-row">
-            {user && !user.phoneVerified ? (
-              <Button variant="primary" to="/verify-phone">
-                Continue to Phone OTP Verification
-              </Button>
-            ) : user ? (
-              <Button variant="primary" to="/auth-success">
-                View Account Status
+            {user ? (
+              <Button
+                variant="primary"
+                to={
+                  user.role === 'DOCTOR'
+                    ? '/doctor/dashboard'
+                    : user.role === 'ADMIN'
+                      ? '/admin/dashboard'
+                      : '/patient/dashboard'
+                }
+              >
+                Continue to Dashboard
               </Button>
             ) : (
               <Button variant="primary" to="/login">

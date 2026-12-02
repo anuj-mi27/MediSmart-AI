@@ -50,7 +50,6 @@ import { ResetPasswordPage } from './pages/ResetPasswordPage';
 import { ServicesPage } from './pages/ServicesPage';
 import { VerifyEmailPage } from './pages/VerifyEmailPage';
 import { VerifyPendingPage } from './pages/VerifyPendingPage';
-import { VerifyPhonePage } from './pages/VerifyPhonePage';
 
 export default function App() {
   return (
@@ -75,14 +74,6 @@ export default function App() {
               <Route path="/register/doctor" element={<RegisterPage defaultRole="doctor" />} />
               <Route path="/verify-email" element={<VerifyEmailPage />} />
               <Route path="/verify-pending" element={<VerifyPendingPage />} />
-              <Route
-                path="/verify-phone"
-                element={
-                  <ProtectedRoute>
-                    <VerifyPhonePage />
-                  </ProtectedRoute>
-                }
-              />
               <Route path="/forgot-password" element={<ForgotPasswordPage />} />
               <Route path="/reset-password" element={<ResetPasswordPage />} />
               <Route

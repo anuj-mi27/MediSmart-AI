@@ -32,11 +32,8 @@ export function ProtectedRoute({
     );
   }
 
-  if (requireVerified && (!user.emailVerified || !user.phoneVerified || user.accountStatus !== 'ACTIVE')) {
-    if (!user.emailVerified) {
-      return <Navigate to="/verify-pending" replace />;
-    }
-    return <Navigate to="/verify-phone" replace />;
+  if (requireVerified && (!user.emailVerified || user.accountStatus !== 'ACTIVE')) {
+    return <Navigate to="/verify-pending" replace />;
   }
 
   if (allowedRoles && !allowedRoles.includes(user.role)) {

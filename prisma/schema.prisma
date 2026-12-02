@@ -124,6 +124,7 @@ model User {
 model DoctorProfile {
   id                              String                   @id @default(cuid())
   userId                          String                   @unique
+  doctorCode                      String?                  @unique
   specialization                  String
   qualification                   String
   medicalRegistrationNumber       String                   @unique
@@ -176,6 +177,7 @@ model DoctorVerificationDocument {
 model PatientProfile {
   id                              String    @id @default(cuid())
   userId                          String    @unique
+  patientCode                     String?   @unique
   dateOfBirth                     DateTime?
   gender                          String?
   address                         String?

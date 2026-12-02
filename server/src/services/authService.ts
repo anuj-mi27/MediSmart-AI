@@ -1,15 +1,13 @@
-import { AccountStatus, DoctorVerificationStatus, NotificationType, Role } from '@prisma/client';
+import { AccountStatus, DoctorVerificationStatus, NotificationType, Prisma, Role } from '@prisma/client';
 import type { User as SupabaseUser } from '@supabase/supabase-js';
 import type { Request, Response } from 'express';
 import { env } from '../config/env.js';
 import { prisma } from '../config/prisma.js';
 import {
-  generateNumericOtp,
   generateRandomToken,
-  hashOtp,
+  generateUniqueEntityCode,
   hashPassword,
   hashVerificationToken,
-  safeEqualHex,
   verifyDummyPassword,
   verifyPassword,
 } from '../utils/crypto.js';
@@ -23,9 +21,7 @@ import {
   createSession,
   revokeAllUserSessions,
   revokeSessionById,
-  rotateSessionIfNeeded,
 } from './sessionService.js';
-import { getSmsProvider, resendSmsOtp, sendSmsOtp, verifySmsOtp } from './smsService.js';
 
 export interface PublicUserDto {
   id: string;
@@ -36,7 +32,9 @@ export interface PublicUserDto {
   emailVerified: boolean;
   phoneVerified: boolean;
   accountStatus: AccountStatus;
+  patientCode: string | null;
   doctorProfile: {
+    doctorCode: string | null;
     specialization: string;
     qualification: string;
     medicalRegistrationNumber: string;
@@ -57,7 +55,11 @@ export function toPublicUserDto(user: {
   phoneVerified: boolean;
   accountStatus: AccountStatus;
   createdAt: Date;
+  patientProfile?: {
+    patientCode: string | null;
+  } | null;
   doctorProfile?: {
+    doctorCode: string | null;
     specialization: string;
     qualification: string;
     medicalRegistrationNumber: string;
@@ -75,8 +77,10 @@ export function toPublicUserDto(user: {
     emailVerified: user.emailVerified,
     phoneVerified: user.phoneVerified,
     accountStatus: user.accountStatus,
+    patientCode: user.patientProfile?.patientCode ?? null,
     doctorProfile: user.doctorProfile
       ? {
+          doctorCode: user.doctorProfile.doctorCode ?? null,
           specialization: user.doctorProfile.specialization,
           qualification: user.doctorProfile.qualification,
           medicalRegistrationNumber: user.doctorProfile.medicalRegistrationNumber,
@@ -87,6 +91,30 @@ export function toPublicUserDto(user: {
       : null,
     createdAt: user.createdAt.toISOString(),
   };
+}
+
+async function allocateUniquePatientCode(tx: Prisma.TransactionClient): Promise<string> {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const candidate = generateUniqueEntityCode('PT');
+    const existing = await tx.patientProfile.findUnique({
+      where: { patientCode: candidate },
+      select: { id: true },
+    });
+    if (!existing) return candidate;
+  }
+  throw new AppError(500, 'Unable to allocate unique Patient ID. Please try again.', 'ID_GENERATION_FAILED');
+}
+
+async function allocateUniqueDoctorCode(tx: Prisma.TransactionClient): Promise<string> {
+  for (let attempt = 0; attempt < 10; attempt++) {
+    const candidate = generateUniqueEntityCode('DR');
+    const existing = await tx.doctorProfile.findUnique({
+      where: { doctorCode: candidate },
+      select: { id: true },
+    });
+    if (!existing) return candidate;
+  }
+  throw new AppError(500, 'Unable to allocate unique Doctor ID. Please try again.', 'ID_GENERATION_FAILED');
 }
 
 function getRequestContext(req: Request) {
@@ -169,28 +197,49 @@ export async function syncOrResolveSupabaseUser(sbUser: SupabaseUser) {
         ...(normalized ? [{ normalizedEmail: normalized }] : []),
       ],
     },
-    include: { doctorProfile: true },
+    include: { doctorProfile: true, patientProfile: true },
   });
 
   if (user) {
     const needsLink = user.supabaseUserId !== sbUser.id;
     const needsEmailVerify = isEmailConfirmed && !user.emailVerified;
+    const needsPatientProfile =
+      user.role === Role.PATIENT && (!user.patientProfile || !user.patientProfile.patientCode);
+    const needsDoctorCode =
+      user.role === Role.DOCTOR && user.doctorProfile && !user.doctorProfile.doctorCode;
 
-    if (needsLink || needsEmailVerify) {
-      const nextStatus =
-        needsEmailVerify &&
-        user.phoneVerified &&
-        user.accountStatus === AccountStatus.PENDING_VERIFICATION
-          ? AccountStatus.ACTIVE
-          : user.accountStatus;
+    if (needsLink || needsEmailVerify || needsPatientProfile || needsDoctorCode) {
+      user = await prisma.$transaction(async (tx) => {
+        const nextStatus =
+          needsEmailVerify && user!.accountStatus === AccountStatus.PENDING_VERIFICATION
+            ? AccountStatus.ACTIVE
+            : user!.accountStatus;
 
-      user = await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          supabaseUserId: sbUser.id,
-          ...(needsEmailVerify ? { emailVerified: true, accountStatus: nextStatus } : {}),
-        },
-        include: { doctorProfile: true },
+        if (needsPatientProfile) {
+          const patientCode = await allocateUniquePatientCode(tx);
+          await tx.patientProfile.upsert({
+            where: { userId: user!.id },
+            create: { userId: user!.id, patientCode },
+            update: { patientCode },
+          });
+        }
+
+        if (needsDoctorCode) {
+          const doctorCode = await allocateUniqueDoctorCode(tx);
+          await tx.doctorProfile.update({
+            where: { userId: user!.id },
+            data: { doctorCode },
+          });
+        }
+
+        return tx.user.update({
+          where: { id: user!.id },
+          data: {
+            supabaseUserId: sbUser.id,
+            ...(needsEmailVerify ? { emailVerified: true, accountStatus: nextStatus } : {}),
+          },
+          include: { doctorProfile: true, patientProfile: true },
+        });
       });
     }
 
@@ -228,62 +277,78 @@ export async function syncOrResolveSupabaseUser(sbUser: SupabaseUser) {
       : '';
 
   if (requestedRole === Role.DOCTOR && regNumber) {
-    user = await prisma.user.create({
-      data: {
-        supabaseUserId: sbUser.id,
-        fullName,
-        email,
-        normalizedEmail: normalized,
-        phone: safePhone,
-        normalizedPhone: safePhone,
-        passwordHash: null,
-        role: Role.DOCTOR,
-        emailVerified: isEmailConfirmed,
-        phoneVerified: false,
-        accountStatus: AccountStatus.PENDING_VERIFICATION,
-        termsAcceptedAt: new Date(),
-        doctorProfile: {
-          create: {
-            specialization:
-              typeof meta.specialization === 'string' && meta.specialization.trim()
-                ? meta.specialization.trim()
-                : 'General Practice',
-            qualification:
-              typeof meta.qualification === 'string' && meta.qualification.trim()
-                ? meta.qualification.trim()
-                : 'MD',
-            medicalRegistrationNumber: regNumber,
-            experience:
-              typeof meta.experience === 'number' && Number.isInteger(meta.experience)
-                ? meta.experience
-                : 0,
-            clinicName:
-              typeof meta.clinic_name === 'string' && meta.clinic_name.trim()
-                ? meta.clinic_name.trim()
-                : null,
-            verificationStatus: DoctorVerificationStatus.PENDING,
+    user = await prisma.$transaction(async (tx) => {
+      const doctorCode = await allocateUniqueDoctorCode(tx);
+      return tx.user.create({
+        data: {
+          supabaseUserId: sbUser.id,
+          fullName,
+          email,
+          normalizedEmail: normalized,
+          phone: safePhone,
+          normalizedPhone: safePhone,
+          passwordHash: null,
+          role: Role.DOCTOR,
+          emailVerified: isEmailConfirmed,
+          phoneVerified: false,
+          accountStatus: isEmailConfirmed
+            ? AccountStatus.ACTIVE
+            : AccountStatus.PENDING_VERIFICATION,
+          termsAcceptedAt: new Date(),
+          doctorProfile: {
+            create: {
+              doctorCode,
+              specialization:
+                typeof meta.specialization === 'string' && meta.specialization.trim()
+                  ? meta.specialization.trim()
+                  : 'General Practice',
+              qualification:
+                typeof meta.qualification === 'string' && meta.qualification.trim()
+                  ? meta.qualification.trim()
+                  : 'MD',
+              medicalRegistrationNumber: regNumber,
+              experience:
+                typeof meta.experience === 'number' && Number.isInteger(meta.experience)
+                  ? meta.experience
+                  : 0,
+              clinicName:
+                typeof meta.clinic_name === 'string' && meta.clinic_name.trim()
+                  ? meta.clinic_name.trim()
+                  : null,
+              verificationStatus: DoctorVerificationStatus.PENDING,
+            },
           },
         },
-      },
-      include: { doctorProfile: true },
+        include: { doctorProfile: true, patientProfile: true },
+      });
     });
   } else {
-    user = await prisma.user.create({
-      data: {
-        supabaseUserId: sbUser.id,
-        fullName,
-        email,
-        normalizedEmail: normalized,
-        phone: safePhone,
-        normalizedPhone: safePhone,
-        passwordHash: null,
-        role: Role.PATIENT,
-        emailVerified: isEmailConfirmed,
-        phoneVerified: false,
-        accountStatus: AccountStatus.PENDING_VERIFICATION,
-        termsAcceptedAt: new Date(),
-      },
-      include: { doctorProfile: true },
+    user = await prisma.$transaction(async (tx) => {
+      const patientCode = await allocateUniquePatientCode(tx);
+      return tx.user.create({
+        data: {
+          supabaseUserId: sbUser.id,
+          fullName,
+          email,
+          normalizedEmail: normalized,
+          phone: safePhone,
+          normalizedPhone: safePhone,
+          passwordHash: null,
+          role: Role.PATIENT,
+          emailVerified: isEmailConfirmed,
+          phoneVerified: false,
+          accountStatus: isEmailConfirmed
+            ? AccountStatus.ACTIVE
+            : AccountStatus.PENDING_VERIFICATION,
+          termsAcceptedAt: new Date(),
+          patientProfile: {
+            create: {
+              patientCode,
+            },
+          },
+        },
+        include: { doctorProfile: true, patientProfile: true },
+      });
     });
   }
 
@@ -335,21 +400,33 @@ export async function registerPatient(
 
   const passwordHash = input.password ? await hashPassword(input.password) : null;
 
-  const user = await prisma.user.create({
-    data: {
-      supabaseUserId: input.supabaseUserId ?? null,
-      fullName: input.fullName.trim(),
-      email: input.email.trim(),
-      normalizedEmail,
-      phone: normalizedPhone,
-      normalizedPhone,
-      passwordHash,
-      role: Role.PATIENT,
-      emailVerified: false,
-      phoneVerified: false,
-      accountStatus: AccountStatus.PENDING_VERIFICATION,
-      termsAcceptedAt: new Date(),
-    },
+  const user = await prisma.$transaction(async (tx) => {
+    const patientCode = await allocateUniquePatientCode(tx);
+    return tx.user.create({
+      data: {
+        supabaseUserId: input.supabaseUserId ?? null,
+        fullName: input.fullName.trim(),
+        email: input.email.trim(),
+        normalizedEmail,
+        phone: normalizedPhone,
+        normalizedPhone,
+        passwordHash,
+        role: Role.PATIENT,
+        emailVerified: false,
+        phoneVerified: false,
+        accountStatus: AccountStatus.PENDING_VERIFICATION,
+        termsAcceptedAt: new Date(),
+        patientProfile: {
+          create: {
+            patientCode,
+          },
+        },
+      },
+      include: {
+        patientProfile: true,
+        doctorProfile: true,
+      },
+    });
   });
 
   if (input.supabaseUserId) {
@@ -385,7 +462,7 @@ export async function registerPatient(
   return {
     user: toPublicUserDto(user),
     csrfToken,
-    message: 'Account created. Please verify your email address and phone number.',
+    message: 'Account created. Please verify your email address to activate your account.',
   };
 }
 
@@ -447,6 +524,7 @@ export async function registerDoctor(
   const passwordHash = input.password ? await hashPassword(input.password) : null;
 
   const user = await prisma.$transaction(async (tx) => {
+    const doctorCode = await allocateUniqueDoctorCode(tx);
     const createdUser = await tx.user.create({
       data: {
         supabaseUserId: input.supabaseUserId ?? null,
@@ -463,6 +541,7 @@ export async function registerDoctor(
         termsAcceptedAt: new Date(),
         doctorProfile: {
           create: {
+            doctorCode,
             specialization: input.specialization.trim(),
             qualification: input.qualification.trim(),
             medicalRegistrationNumber: regNumber,
@@ -481,6 +560,7 @@ export async function registerDoctor(
       },
       include: {
         doctorProfile: true,
+        patientProfile: true,
       },
     });
 
@@ -534,7 +614,7 @@ export async function registerDoctor(
     user: toPublicUserDto(user),
     csrfToken,
     message:
-      'Doctor account created in pending verification state. Please verify your email and phone; clinical privileges remain pending administrator review.',
+      'Doctor account created in pending verification state. Please verify your email address; clinical privileges remain pending administrator review.',
   };
 }
 
@@ -548,7 +628,7 @@ export async function loginUser(
 
   const user = await prisma.user.findUnique({
     where: { normalizedEmail },
-    include: { doctorProfile: true },
+    include: { doctorProfile: true, patientProfile: true },
   });
 
   if (!user || !user.passwordHash) {
@@ -659,10 +739,36 @@ export async function verifyEmailToken(rawToken: string, req: Request) {
     });
 
     const nextStatus =
-      tokenRecord.user.phoneVerified &&
       tokenRecord.user.accountStatus === AccountStatus.PENDING_VERIFICATION
         ? AccountStatus.ACTIVE
         : tokenRecord.user.accountStatus;
+
+    if (tokenRecord.user.role === Role.PATIENT) {
+      const existingPatientProfile = await tx.patientProfile.findUnique({
+        where: { userId: tokenRecord.userId },
+        select: { id: true, patientCode: true },
+      });
+      if (!existingPatientProfile || !existingPatientProfile.patientCode) {
+        const patientCode = await allocateUniquePatientCode(tx);
+        await tx.patientProfile.upsert({
+          where: { userId: tokenRecord.userId },
+          create: { userId: tokenRecord.userId, patientCode },
+          update: { patientCode },
+        });
+      }
+    } else if (tokenRecord.user.role === Role.DOCTOR) {
+      const existingDoctorProfile = await tx.doctorProfile.findUnique({
+        where: { userId: tokenRecord.userId },
+        select: { id: true, doctorCode: true },
+      });
+      if (existingDoctorProfile && !existingDoctorProfile.doctorCode) {
+        const doctorCode = await allocateUniqueDoctorCode(tx);
+        await tx.doctorProfile.update({
+          where: { userId: tokenRecord.userId },
+          data: { doctorCode },
+        });
+      }
+    }
 
     return tx.user.update({
       where: { id: tokenRecord.userId },
@@ -670,7 +776,7 @@ export async function verifyEmailToken(rawToken: string, req: Request) {
         emailVerified: true,
         accountStatus: nextStatus,
       },
-      include: { doctorProfile: true },
+      include: { doctorProfile: true, patientProfile: true },
     });
   });
 
@@ -710,286 +816,6 @@ export async function resendVerificationEmail(email: string, req: Request) {
   return {
     message:
       'If an unverified account matches that email address, a new verification link has been sent.',
-  };
-}
-
-async function issuePhoneOtpForUser(
-  params: { userId: string; phone?: string },
-  req: Request,
-  mode: 'send' | 'resend'
-) {
-  const ctx = getRequestContext(req);
-  const user = await prisma.user.findUnique({
-    where: { id: params.userId },
-  });
-
-  if (!user) {
-    throw new AppError(401, 'Authentication required.', 'UNAUTHORIZED');
-  }
-
-  const targetPhone = params.phone ? normalizePhone(params.phone) : user.normalizedPhone;
-
-  if (user.phoneVerified && targetPhone === user.normalizedPhone) {
-    throw new AppError(400, 'Your phone number is already verified.', 'PHONE_ALREADY_VERIFIED');
-  }
-
-  if (targetPhone !== user.normalizedPhone) {
-    const existingOwner = await prisma.user.findFirst({
-      where: {
-        normalizedPhone: targetPhone,
-        id: { not: user.id },
-      },
-      select: { id: true },
-    });
-    if (existingOwner) {
-      throw new AppError(
-        409,
-        'Unable to send verification code to the provided phone number.',
-        'PHONE_UNAVAILABLE'
-      );
-    }
-  }
-
-  if (env.NODE_ENV !== 'test') {
-    const latestOtp = await prisma.phoneVerification.findFirst({
-      where: { userId: user.id },
-      orderBy: { createdAt: 'desc' },
-      select: { createdAt: true },
-    });
-    if (latestOtp) {
-      const elapsedSeconds = Math.floor((Date.now() - latestOtp.createdAt.getTime()) / 1000);
-      if (elapsedSeconds < 60) {
-        const waitSeconds = 60 - elapsedSeconds;
-        throw new AppError(
-          429,
-          `Please wait ${waitSeconds} seconds before requesting a new verification code.`,
-          'OTP_RESEND_COOLDOWN'
-        );
-      }
-    }
-  }
-
-  const provider = getSmsProvider();
-  const otp = provider.name === 'dev-mock' ? generateNumericOtp(6) : undefined;
-  const otpHash = hashOtp(user.id, otp ?? 'fast2sms-managed');
-  const expiresAt = new Date(Date.now() + env.PHONE_OTP_TTL_MINUTES * 60 * 1000);
-
-  const createdRecord = await prisma.$transaction(async (tx) => {
-    await tx.phoneVerification.updateMany({
-      where: {
-        userId: user.id,
-        verifiedAt: null,
-        invalidatedAt: null,
-      },
-      data: { invalidatedAt: new Date() },
-    });
-
-    return tx.phoneVerification.create({
-      data: {
-        userId: user.id,
-        phone: targetPhone,
-        otpHash,
-        expiresAt,
-      },
-    });
-  });
-
-  let delivery;
-  try {
-    delivery =
-      mode === 'resend'
-        ? await resendSmsOtp({ normalizedPhone: targetPhone, otp })
-        : await sendSmsOtp({ normalizedPhone: targetPhone, otp });
-  } catch (err) {
-    await prisma.phoneVerification.delete({ where: { id: createdRecord.id } }).catch(() => undefined);
-    throw err;
-  }
-
-  await recordAuditLog(
-    mode === 'resend' ? 'PHONE_OTP_RESENT' : 'PHONE_OTP_SENT',
-    { ...ctx, userId: user.id },
-    { provider: delivery.provider }
-  );
-
-  return {
-    message: `A 6-digit verification code has been sent to your phone number (expires in ${env.PHONE_OTP_TTL_MINUTES} minutes).`,
-    cooldownSeconds: 60,
-    devMockProvider: delivery.provider === 'dev-mock' && env.NODE_ENV !== 'production',
-  };
-}
-
-export async function sendPhoneOtpForUser(
-  params: { userId: string; phone?: string },
-  req: Request
-) {
-  return issuePhoneOtpForUser(params, req, 'send');
-}
-
-export async function resendPhoneOtpForUser(
-  params: { userId: string; phone?: string },
-  req: Request
-) {
-  return issuePhoneOtpForUser(params, req, 'resend');
-}
-
-export async function verifyPhoneOtpForUser(
-  params: { userId: string; otp: string },
-  req: Request,
-  res: Response
-) {
-  const ctx = getRequestContext(req);
-  const user = await prisma.user.findUnique({
-    where: { id: params.userId },
-    include: { doctorProfile: true },
-  });
-
-  if (!user) {
-    throw new AppError(401, 'Authentication required.', 'UNAUTHORIZED');
-  }
-
-  const record = await prisma.phoneVerification.findFirst({
-    where: {
-      userId: user.id,
-      verifiedAt: null,
-      invalidatedAt: null,
-    },
-    orderBy: { createdAt: 'desc' },
-  });
-
-  if (!record) {
-    throw new AppError(
-      400,
-      'No active verification code found. Please request a new OTP.',
-      'OTP_NOT_FOUND'
-    );
-  }
-
-  if (record.expiresAt < new Date()) {
-    await prisma.phoneVerification.update({
-      where: { id: record.id },
-      data: { invalidatedAt: new Date() },
-    });
-    await recordAuditLog('PHONE_OTP_EXPIRED', { ...ctx, userId: user.id });
-    throw new AppError(
-      400,
-      'Verification code has expired. Please request a new OTP.',
-      'OTP_EXPIRED'
-    );
-  }
-
-  if (record.attemptCount >= env.PHONE_OTP_MAX_ATTEMPTS) {
-    await prisma.phoneVerification.update({
-      where: { id: record.id },
-      data: { invalidatedAt: new Date() },
-    });
-    throw new AppError(
-      429,
-      'Maximum OTP verification attempts exceeded. Please request a new code.',
-      'OTP_MAX_ATTEMPTS'
-    );
-  }
-
-  const verification = await verifySmsOtp({
-    normalizedPhone: record.phone,
-    otp: params.otp.trim(),
-    verifyLocalOtp: () => safeEqualHex(hashOtp(user.id, params.otp.trim()), record.otpHash),
-  });
-
-  if (!verification.verified) {
-    if (verification.reason === 'OTP_EXPIRED') {
-      await prisma.phoneVerification.update({
-        where: { id: record.id },
-        data: { invalidatedAt: new Date() },
-      });
-      await recordAuditLog('PHONE_OTP_EXPIRED', { ...ctx, userId: user.id });
-      throw new AppError(
-        400,
-        verification.message || 'Verification code has expired. Please request a new OTP.',
-        'OTP_EXPIRED'
-      );
-    }
-
-    const nextAttempts = record.attemptCount + 1;
-    const exhausted = nextAttempts >= env.PHONE_OTP_MAX_ATTEMPTS;
-
-    await prisma.phoneVerification.update({
-      where: { id: record.id },
-      data: {
-        attemptCount: nextAttempts,
-        invalidatedAt: exhausted ? new Date() : null,
-      },
-    });
-
-    await recordAuditLog(
-      'PHONE_OTP_FAILED',
-      { ...ctx, userId: user.id },
-      { attemptCount: nextAttempts, exhausted }
-    );
-
-    if (exhausted) {
-      throw new AppError(
-        429,
-        'Maximum OTP verification attempts exceeded. Please request a new code.',
-        'OTP_MAX_ATTEMPTS'
-      );
-    }
-
-    const remaining = env.PHONE_OTP_MAX_ATTEMPTS - nextAttempts;
-    throw new AppError(
-      400,
-      `Invalid verification code. ${remaining} attempt${remaining === 1 ? '' : 's'} remaining.`,
-      'OTP_INVALID'
-    );
-  }
-
-  const updatedUser = await prisma.$transaction(async (tx) => {
-    const claimed = await tx.phoneVerification.updateMany({
-      where: {
-        id: record.id,
-        verifiedAt: null,
-        invalidatedAt: null,
-      },
-      data: { verifiedAt: new Date() },
-    });
-
-    if (claimed.count !== 1) {
-      throw new AppError(400, 'Verification code has already been used.', 'OTP_ALREADY_USED');
-    }
-
-    const nextStatus =
-      user.emailVerified && user.accountStatus === AccountStatus.PENDING_VERIFICATION
-        ? AccountStatus.ACTIVE
-        : user.accountStatus;
-
-    return tx.user.update({
-      where: { id: user.id },
-      data: {
-        phone: record.phone,
-        normalizedPhone: record.phone,
-        phoneVerified: true,
-        accountStatus: nextStatus,
-      },
-      include: { doctorProfile: true },
-    });
-  });
-
-  let nextCsrfToken = req.authSession?.csrfToken;
-  if (req.authSession) {
-    nextCsrfToken = await rotateSessionIfNeeded({
-      sessionId: req.authSession.id,
-      lastRotatedAt: req.authSession.lastRotatedAt,
-      csrfToken: req.authSession.csrfToken,
-      res,
-      force: true,
-    });
-  }
-
-  await recordAuditLog('PHONE_VERIFIED', { ...ctx, userId: user.id });
-
-  return {
-    user: toPublicUserDto(updatedUser),
-    csrfToken: nextCsrfToken,
-    message: 'Phone number verified successfully.',
   };
 }
 

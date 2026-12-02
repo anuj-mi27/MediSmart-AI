@@ -116,10 +116,14 @@ export function AuthSuccessPage() {
           </Badge>
         </div>
         <div className="flex items-center justify-between rounded-lg border border-slate-200 bg-white p-3.5">
-          <span className="text-sm font-medium text-slate-700">Phone Verified</span>
-          <Badge variant={user.phoneVerified ? 'emerald' : 'amber'}>
-            {user.phoneVerified ? 'Verified' : 'Pending'}
-          </Badge>
+          <span className="text-sm font-medium text-slate-700">
+            {user.role === 'DOCTOR' ? 'Doctor ID' : user.role === 'PATIENT' ? 'Patient ID' : 'Account ID'}
+          </span>
+          <span className="font-mono text-xs font-semibold text-slate-900">
+            {user.role === 'DOCTOR'
+              ? user.doctorProfile?.doctorCode || user.id
+              : user.patientCode || user.id}
+          </span>
         </div>
       </div>
 
@@ -202,25 +206,22 @@ export function AuthSuccessPage() {
 
       {/* Actions */}
       <div className="mt-6 flex flex-col gap-3 border-t border-slate-100 pt-5 sm:flex-row sm:justify-between">
-        {(!user.emailVerified || !user.phoneVerified) && (
-          <Button
-            variant="primary"
-            to={!user.emailVerified ? '/verify-pending' : '/verify-phone'}
-          >
-            Complete Verification
+        {!user.emailVerified && (
+          <Button variant="primary" to="/verify-pending">
+            Complete Email Verification
           </Button>
         )}
-        {user.role === 'PATIENT' && user.emailVerified && user.phoneVerified && (
+        {user.role === 'PATIENT' && user.emailVerified && (
           <Button variant="primary" to="/patient/dashboard">
             Open Patient Dashboard
           </Button>
         )}
-        {user.role === 'DOCTOR' && user.emailVerified && user.phoneVerified && (
+        {user.role === 'DOCTOR' && user.emailVerified && (
           <Button variant="primary" to="/doctor/dashboard">
             Open Doctor Dashboard
           </Button>
         )}
-        {user.role === 'ADMIN' && user.emailVerified && user.phoneVerified && (
+        {user.role === 'ADMIN' && user.emailVerified && (
           <Button variant="primary" to="/admin/dashboard">
             Open Admin Portal
           </Button>

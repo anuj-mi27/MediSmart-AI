@@ -1,9 +1,12 @@
-import type { DoctorProfile, User } from '@prisma/client';
+import type { DoctorProfile, PatientProfile, User } from '@prisma/client';
 
 declare global {
   namespace Express {
     interface Request {
-      authUser?: User & { doctorProfile: DoctorProfile | null };
+      authUser?: User & {
+        doctorProfile: DoctorProfile | null;
+        patientProfile?: PatientProfile | null;
+      };
       authSession?: {
         id: string;
         userId: string;

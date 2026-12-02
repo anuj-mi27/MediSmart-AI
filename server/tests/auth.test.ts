@@ -10,15 +10,13 @@ const { prisma } = await import('../src/config/prisma.js');
 const { clearDevOnlyEmailOutbox, getDevOnlyEmailOutbox } = await import(
   '../src/services/emailService.js'
 );
-const { clearDevOnlySmsOutbox, getDevOnlySmsOutbox } = await import('../src/services/smsService.js');
-const { hashPassword } = await import('../src/utils/crypto.js');
+const { generateUniqueEntityCode, hashPassword } = await import('../src/utils/crypto.js');
 
 const app = createApp();
 const STRONG_PW = 'MediSmart!2026';
 
 async function resetDatabase() {
   clearDevOnlyEmailOutbox();
-  clearDevOnlySmsOutbox();
   await prisma.auditLog.deleteMany();
   await prisma.adminNotification.deleteMany();
   await prisma.doctorNotification.deleteMany();
@@ -151,25 +149,17 @@ describe('MediSmart AI Phase 2 — Authentication, Verification & RBAC', () => {
     expect(res.status).toBe(201);
     expect(res.body.user.role).toBe('DOCTOR');
     expect(res.body.user.doctorProfile.verificationStatus).toBe('PENDING');
+    expect(res.body.user.doctorProfile.doctorCode).toMatch(/^DR-\d{4}-[A-Z2-9]{6}$/);
+    expect(res.body.user.phoneVerified).toBe(false);
 
-    // Complete email and phone verification
+    // Complete email verification (phone OTP is no longer required)
     const rawToken = extractTokenFromOutboxUrl(getDevOnlyEmailOutbox()[0].actionUrl);
     const verifyEmailRes = await agent.post('/api/auth/verify-email').send({ token: rawToken });
     expect(verifyEmailRes.status).toBe(200);
-
-    const csrfToken = res.body.csrfToken;
-    await agent.post('/api/auth/send-phone-otp').set('X-CSRF-Token', csrfToken).send({});
-    const otp = getDevOnlySmsOutbox()[0].otp;
-
-    // Fetch updated CSRF token if rotated
-    const meBeforeOtp = await agent.get('/api/auth/me');
-    const otpRes = await agent
-      .post('/api/auth/verify-phone-otp')
-      .set('X-CSRF-Token', meBeforeOtp.body.csrfToken)
-      .send({ otp });
-    expect(otpRes.status).toBe(200);
-    expect(otpRes.body.user.accountStatus).toBe('ACTIVE');
-    expect(otpRes.body.user.doctorProfile.verificationStatus).toBe('PENDING');
+    expect(verifyEmailRes.body.user.emailVerified).toBe(true);
+    expect(verifyEmailRes.body.user.phoneVerified).toBe(false);
+    expect(verifyEmailRes.body.user.accountStatus).toBe('ACTIVE');
+    expect(verifyEmailRes.body.user.doctorProfile.verificationStatus).toBe('PENDING');
 
     // Doctor privileges MUST still be blocked while verificationStatus === PENDING
     const docRoute = await agent.get('/api/protected/doctor');
@@ -223,65 +213,33 @@ describe('MediSmart AI Phase 2 — Authentication, Verification & RBAC', () => {
     expect(expiredRes.body.error.code).toBe('TOKEN_EXPIRED');
   });
 
-  it('enforces phone OTP hashing, expiration, and attempt limits', async () => {
-    const agent = request.agent(app);
-    const regRes = await agent.post('/api/auth/register/patient').send({
+  it('generates unique cryptographically random PT-YYYY-XXXXXX and DR-YYYY-XXXXXX codes and keeps phoneVerified false', async () => {
+    const generated = new Set<string>();
+    for (let i = 0; i < 50; i++) {
+      generated.add(generateUniqueEntityCode('PT'));
+      generated.add(generateUniqueEntityCode('DR'));
+    }
+    expect(generated.size).toBe(100);
+
+    const patRes = await request(app).post('/api/auth/register/patient').send({
       fullName: 'Elena Vance',
       email: 'elena.v@example.com',
-      phone: '+15557008899',
+      phone: '+91 98765 43210',
       password: STRONG_PW,
       confirmPassword: STRONG_PW,
       acceptTerms: true,
     });
+    expect(patRes.status).toBe(201);
+    expect(patRes.body.user.patientCode).toMatch(/^PT-\d{4}-[A-Z2-9]{6}$/);
+    expect(patRes.body.user.phoneVerified).toBe(false);
 
-    const csrfToken = regRes.body.csrfToken;
-
-    // CSRF required on send-phone-otp
-    const noCsrf = await agent.post('/api/auth/send-phone-otp').send({});
-    expect(noCsrf.status).toBe(403);
-
-    const sendRes = await agent
-      .post('/api/auth/send-phone-otp')
-      .set('X-CSRF-Token', csrfToken)
-      .send({});
-    expect(sendRes.status).toBe(200);
-
-    const realOtp = getDevOnlySmsOutbox()[0].otp;
-    const dbOtp = await prisma.phoneVerification.findFirst({ orderBy: { createdAt: 'desc' } });
-    expect(dbOtp).not.toBeNull();
-    expect(dbOtp!.otpHash).not.toBe(realOtp);
-
-    // Exhaust 5 failed attempts
-    const wrongOtp = realOtp === '000000' ? '111111' : '000000';
-    for (let i = 0; i < 4; i++) {
-      const bad = await agent
-        .post('/api/auth/verify-phone-otp')
-        .set('X-CSRF-Token', csrfToken)
-        .send({ otp: wrongOtp });
-      expect(bad.status).toBe(400);
-    }
-
-    const fifthBad = await agent
-      .post('/api/auth/verify-phone-otp')
-      .set('X-CSRF-Token', csrfToken)
-      .send({ otp: wrongOtp });
-    expect(fifthBad.status).toBe(429);
-    expect(fifthBad.body.error.code).toBe('OTP_MAX_ATTEMPTS');
-
-    // Request a fresh OTP and test expiration
-    await agent.post('/api/auth/send-phone-otp').set('X-CSRF-Token', csrfToken).send({});
-    const freshOtp = getDevOnlySmsOutbox()[0].otp;
-    await prisma.phoneVerification.updateMany({
-      where: { invalidatedAt: null, verifiedAt: null },
-      data: { expiresAt: new Date(Date.now() - 60_000) },
-    });
-
-    const expiredOtpRes = await agent
-      .post('/api/auth/verify-phone-otp')
-      .set('X-CSRF-Token', csrfToken)
-      .send({ otp: freshOtp });
-    expect(expiredOtpRes.status).toBe(400);
-    expect(expiredOtpRes.body.error.code).toBe('OTP_EXPIRED');
+    const rawToken = extractTokenFromOutboxUrl(getDevOnlyEmailOutbox()[0].actionUrl);
+    const verifyRes = await request(app).post('/api/auth/verify-email').send({ token: rawToken });
+    expect(verifyRes.status).toBe(200);
+    expect(verifyRes.body.user.emailVerified).toBe(true);
+    expect(verifyRes.body.user.phoneVerified).toBe(false);
+    expect(verifyRes.body.user.accountStatus).toBe('ACTIVE');
+    expect(verifyRes.body.user.patientCode).toBe(patRes.body.user.patientCode);
   });
 
   it('handles login, generic failures, logout, session expiration, and password reset session revocation', async () => {
@@ -387,28 +345,18 @@ describe('MediSmart AI Phase 2 — Authentication, Verification & RBAC', () => {
     expect(unverifiedRes.status).toBe(403);
     expect(unverifiedRes.body.error.code).toBe('ACCOUNT_VERIFICATION_REQUIRED');
 
-    // Verify email + phone
+    // Verify email (activates account without phone OTP)
     const emailToken = extractTokenFromOutboxUrl(getDevOnlyEmailOutbox()[0].actionUrl);
-    await patientAgent.post('/api/auth/verify-email').send({ token: emailToken });
-    const me = await patientAgent.get('/api/auth/me');
-    await patientAgent
-      .post('/api/auth/send-phone-otp')
-      .set('X-CSRF-Token', me.body.csrfToken)
-      .send({});
-    const otp = getDevOnlySmsOutbox()[0].otp;
-    const otpVerifyRes = await patientAgent
-      .post('/api/auth/verify-phone-otp')
-      .set('X-CSRF-Token', me.body.csrfToken)
-      .send({ otp });
-    expect(otpVerifyRes.status).toBe(200);
-    expect(otpVerifyRes.body.csrfToken).toBeTruthy();
+    const verifyRes = await patientAgent.post('/api/auth/verify-email').send({ token: emailToken });
+    expect(verifyRes.status).toBe(200);
+    expect(verifyRes.body.user.accountStatus).toBe('ACTIVE');
 
-    // Logout using rotated CSRF token after phone OTP verification must succeed
-    const logoutAfterRotate = await patientAgent
+    const me = await patientAgent.get('/api/auth/me');
+    const logoutRes = await patientAgent
       .post('/api/auth/logout')
-      .set('X-CSRF-Token', otpVerifyRes.body.csrfToken)
+      .set('X-CSRF-Token', me.body.csrfToken)
       .send({});
-    expect(logoutAfterRotate.status).toBe(200);
+    expect(logoutRes.status).toBe(200);
 
     // Re-login to verify RBAC checks
     await patientAgent.post('/api/auth/login').send({
@@ -560,16 +508,17 @@ describe('MediSmart AI Phase 2 — Authentication, Verification & RBAC', () => {
     expect(conflictRes.status).toBe(409);
   });
 
-  it('requires authentication on phone OTP endpoints, normalizes Indian numbers, and prevents phone hijacking', async () => {
-    const unauthSend = await request(app).post('/api/auth/send-phone-otp').send({});
-    expect(unauthSend.status).toBe(401);
-    expect(unauthSend.body.error.code).toBe('UNAUTHORIZED');
+  it('removes phone OTP endpoints and normalizes Indian phone numbers on registration', async () => {
+    const sendRes = await request(app).post('/api/auth/send-phone-otp').send({});
+    expect(sendRes.status).toBe(404);
 
-    const unauthVerify = await request(app).post('/api/auth/verify-phone-otp').send({ otp: '123456' });
-    expect(unauthVerify.status).toBe(401);
+    const resendRes = await request(app).post('/api/auth/resend-phone-otp').send({});
+    expect(resendRes.status).toBe(404);
 
-    const agentA = request.agent(app);
-    const regA = await agentA.post('/api/auth/register/patient').send({
+    const verifyRes = await request(app).post('/api/auth/verify-phone-otp').send({ otp: '123456' });
+    expect(verifyRes.status).toBe(404);
+
+    const regA = await request(app).post('/api/auth/register/patient').send({
       fullName: 'Aarav Sharma',
       email: 'aarav.sharma@example.com',
       phone: '07240906639',
@@ -579,24 +528,7 @@ describe('MediSmart AI Phase 2 — Authentication, Verification & RBAC', () => {
     });
     expect(regA.status).toBe(201);
     expect(regA.body.user.phone).toBe('+917240906639');
-
-    const agentB = request.agent(app);
-    const regB = await agentB.post('/api/auth/register/patient').send({
-      fullName: 'Priya Nair',
-      email: 'priya.nair@example.com',
-      phone: '+91 9876543210',
-      password: STRONG_PW,
-      confirmPassword: STRONG_PW,
-      acceptTerms: true,
-    });
-    expect(regB.status).toBe(201);
-
-    // User B cannot send OTP to User A's phone number
-    const hijackRes = await agentB
-      .post('/api/auth/send-phone-otp')
-      .set('X-CSRF-Token', regB.body.csrfToken)
-      .send({ phone: '+917240906639' });
-    expect(hijackRes.status).toBe(409);
-    expect(hijackRes.body.error.code).toBe('PHONE_UNAVAILABLE');
+    expect(regA.body.user.phoneVerified).toBe(false);
+    expect(regA.body.user.patientCode).toMatch(/^PT-\d{4}-[A-Z2-9]{6}$/);
   });
 });

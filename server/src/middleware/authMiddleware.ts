@@ -51,6 +51,7 @@ export async function attachOptionalSession(req: Request, res: Response, next: N
         user: {
           include: {
             doctorProfile: true,
+            patientProfile: true,
           },
         },
       },
@@ -114,13 +115,12 @@ export function requireVerifiedAccount(req: Request, _res: Response, next: NextF
 
   if (
     !req.authUser.emailVerified ||
-    !req.authUser.phoneVerified ||
     req.authUser.accountStatus !== AccountStatus.ACTIVE
   ) {
     return next(
       new AppError(
         403,
-        'Account verification (email and phone) is required before accessing protected resources.',
+        'Email verification is required before accessing protected resources.',
         'ACCOUNT_VERIFICATION_REQUIRED'
       )
     );

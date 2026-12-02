@@ -137,17 +137,6 @@ export const resendVerificationSchema = z.object({
   email: z.string().trim().email('Please provide a valid email address.').max(254),
 });
 
-export const sendPhoneOtpSchema = z.object({
-  phone: phoneSchema.optional(),
-});
-
-export const verifyPhoneOtpSchema = z.object({
-  otp: z
-    .string()
-    .trim()
-    .regex(/^\d{6}$/, 'OTP must be a 6-digit numeric code.'),
-});
-
 export const forgotPasswordSchema = z.object({
   email: z.string().trim().email('Please enter a valid email address.').max(254),
 });

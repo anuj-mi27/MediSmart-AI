@@ -45,14 +45,19 @@ export function hashSessionToken(token: string): string {
   return crypto.createHmac('sha256', env.SESSION_SECRET).update(token).digest('hex');
 }
 
-export function generateNumericOtp(digits = 6): string {
-  const min = 10 ** (digits - 1);
-  const max = 10 ** digits;
-  return crypto.randomInt(min, max).toString();
-}
+const ENTITY_CODE_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
 
-export function hashOtp(userId: string, otp: string): string {
-  return crypto.createHmac('sha256', env.OTP_HMAC_SECRET).update(`${userId}:${otp}`).digest('hex');
+/**
+ * Generates a cryptographically random human-readable identity code:
+ * PT-YYYY-XXXXXX for patients or DR-YYYY-XXXXXX for doctors.
+ */
+export function generateUniqueEntityCode(prefix: 'PT' | 'DR'): string {
+  const year = new Date().getUTCFullYear();
+  let suffix = '';
+  for (let i = 0; i < 6; i++) {
+    suffix += ENTITY_CODE_ALPHABET[crypto.randomInt(0, ENTITY_CODE_ALPHABET.length)];
+  }
+  return `${prefix}-${year}-${suffix}`;
 }
 
 export function safeEqualHex(a: string, b: string): boolean {

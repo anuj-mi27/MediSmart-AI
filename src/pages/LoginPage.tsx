@@ -56,8 +56,6 @@ export function LoginPage() {
 
       if (!response.user.emailVerified) {
         navigate('/verify-pending', { replace: true });
-      } else if (!response.user.phoneVerified) {
-        navigate('/verify-phone', { replace: true });
       } else if (response.user.role === 'PATIENT') {
         navigate('/patient/dashboard', { replace: true });
       } else if (response.user.role === 'DOCTOR') {

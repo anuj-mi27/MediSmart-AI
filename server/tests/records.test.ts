@@ -15,7 +15,6 @@ process.env.NODE_ENV = 'test';
 const { createApp } = await import('../src/app.js');
 const { prisma } = await import('../src/config/prisma.js');
 const { clearDevOnlyEmailOutbox } = await import('../src/services/emailService.js');
-const { clearDevOnlySmsOutbox } = await import('../src/services/smsService.js');
 const { clearTestPrivateStorage } = await import('../src/services/storageService.js');
 const { hashPassword } = await import('../src/utils/crypto.js');
 
@@ -36,7 +35,6 @@ const VALID_JPEG_BUFFER = Buffer.from([
 
 async function resetDatabase() {
   clearDevOnlyEmailOutbox();
-  clearDevOnlySmsOutbox();
   await clearTestPrivateStorage();
   await prisma.auditLog.deleteMany();
   await prisma.adminNotification.deleteMany();

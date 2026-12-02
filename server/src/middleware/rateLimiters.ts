@@ -53,20 +53,6 @@ export const resendVerificationLimiter = createLimiter({
   message: 'Too many verification email requests. Please wait before resending.',
 });
 
-export const sendOtpRateLimiter = createLimiter({
-  windowMs: 15 * 60 * 1000,
-  max: 5,
-  testMax: 10,
-  message: 'Too many OTP requests. Please wait before requesting another code.',
-});
-
-export const verifyOtpRateLimiter = createLimiter({
-  windowMs: 15 * 60 * 1000,
-  max: 10,
-  testMax: 20,
-  message: 'Too many OTP verification attempts. Please wait and try again.',
-});
-
 export const passwordResetRateLimiter = createLimiter({
   windowMs: 15 * 60 * 1000,
   max: 5,
