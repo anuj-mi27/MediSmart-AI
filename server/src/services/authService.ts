@@ -305,6 +305,14 @@ export async function registerPatient(
   const normalizedPhone = normalizePhone(input.phone);
   const ctx = getRequestContext(req);
 
+  if (!input.supabaseUserId && env.NODE_ENV !== 'test') {
+    throw new AppError(
+      400,
+      'Registration must be completed through Supabase Auth.',
+      'SUPABASE_AUTH_REQUIRED'
+    );
+  }
+
   const existing = await prisma.user.findFirst({
     where: {
       OR: [
@@ -401,6 +409,14 @@ export async function registerDoctor(
   const normalizedPhone = normalizePhone(input.phone);
   const regNumber = input.medicalRegistrationNumber.trim().toUpperCase();
   const ctx = getRequestContext(req);
+
+  if (!input.supabaseUserId && env.NODE_ENV !== 'test') {
+    throw new AppError(
+      400,
+      'Registration must be completed through Supabase Auth.',
+      'SUPABASE_AUTH_REQUIRED'
+    );
+  }
 
   const [existingUser, existingLicense] = await Promise.all([
     prisma.user.findFirst({

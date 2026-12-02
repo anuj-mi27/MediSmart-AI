@@ -123,6 +123,17 @@ function mapSupabaseAuthError(err: { message?: string; status?: number }): ApiRe
   return new ApiRequestError(err.status || 400, msg, 'SUPABASE_AUTH_ERROR');
 }
 
+function requireSupabaseClient() {
+  if (!isSupabaseConfigured || !supabase) {
+    throw new ApiRequestError(
+      503,
+      'Supabase Auth is not configured for the frontend (VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY). Please add them in Vercel Environment Variables and redeploy.',
+      'SUPABASE_NOT_CONFIGURED'
+    );
+  }
+  return supabase;
+}
+
 export const authApi = {
   async getMe(): Promise<AuthSessionResponse> {
     if (isSupabaseConfigured && supabase) {
@@ -144,57 +155,50 @@ export const authApi = {
     confirmPassword: string;
     acceptTerms: boolean;
   }): Promise<AuthActionResponse> {
-    if (isSupabaseConfigured && supabase) {
-      await apiFetch<{ available: boolean }>('/api/auth/register/check', {
-        method: 'POST',
-        body: { email: payload.email, phone: payload.phone },
-      });
+    const sb = requireSupabaseClient();
 
-      const { data, error } = await supabase.auth.signUp({
-        email: payload.email.trim(),
-        password: payload.password,
-        options: {
-          emailRedirectTo: getAuthRedirectUrl('/verify-email'),
-          data: {
-            full_name: payload.fullName.trim(),
-            phone: payload.phone.trim(),
-            requested_role: 'PATIENT',
-          },
+    await apiFetch<{ available: boolean }>('/api/auth/register/check', {
+      method: 'POST',
+      body: { email: payload.email, phone: payload.phone },
+    });
+
+    const { data, error } = await sb.auth.signUp({
+      email: payload.email.trim(),
+      password: payload.password,
+      options: {
+        emailRedirectTo: getAuthRedirectUrl('/verify-email'),
+        data: {
+          full_name: payload.fullName.trim(),
+          phone: payload.phone.trim(),
+          requested_role: 'PATIENT',
         },
-      });
+      },
+    });
 
-      if (error) {
-        throw mapSupabaseAuthError(error);
-      }
-      if (!data.user) {
-        throw new ApiRequestError(500, 'Unable to create Supabase user account.', 'SUPABASE_SIGNUP_FAILED');
-      }
-      if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-        throw new ApiRequestError(
-          409,
-          'An account with this email address is already registered. Please sign in or reset your password.',
-          'EMAIL_ALREADY_REGISTERED'
-        );
-      }
-
-      return apiFetch<AuthActionResponse>('/api/auth/register/patient', {
-        method: 'POST',
-        body: {
-          fullName: payload.fullName,
-          email: payload.email,
-          phone: payload.phone,
-          supabaseUserId: data.user.id,
-          acceptTerms: payload.acceptTerms,
-        },
-      });
+    if (error) {
+      throw mapSupabaseAuthError(error);
+    }
+    if (!data.user) {
+      throw new ApiRequestError(500, 'Unable to create Supabase user account.', 'SUPABASE_SIGNUP_FAILED');
+    }
+    if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      throw new ApiRequestError(
+        409,
+        'An account with this email address is already registered. Please sign in or reset your password.',
+        'EMAIL_ALREADY_REGISTERED'
+      );
     }
 
-    const res = await apiFetch<AuthActionResponse>('/api/auth/register/patient', {
+    return apiFetch<AuthActionResponse>('/api/auth/register/patient', {
       method: 'POST',
-      body: payload,
+      body: {
+        fullName: payload.fullName,
+        email: payload.email,
+        phone: payload.phone,
+        supabaseUserId: data.user.id,
+        acceptTerms: payload.acceptTerms,
+      },
     });
-    if (res.csrfToken) setCsrfToken(res.csrfToken);
-    return res;
   },
 
   async registerDoctor(payload: {
@@ -210,122 +214,101 @@ export const authApi = {
     clinicName?: string;
     acceptTerms: boolean;
   }): Promise<AuthActionResponse> {
-    if (isSupabaseConfigured && supabase) {
-      await apiFetch<{ available: boolean }>('/api/auth/register/check', {
-        method: 'POST',
-        body: {
-          email: payload.email,
-          phone: payload.phone,
-          medicalRegistrationNumber: payload.medicalRegistrationNumber,
-        },
-      });
+    const sb = requireSupabaseClient();
 
-      const { data, error } = await supabase.auth.signUp({
-        email: payload.email.trim(),
-        password: payload.password,
-        options: {
-          emailRedirectTo: getAuthRedirectUrl('/verify-email'),
-          data: {
-            full_name: payload.fullName.trim(),
-            phone: payload.phone.trim(),
-            requested_role: 'DOCTOR',
-            specialization: payload.specialization.trim(),
-            qualification: payload.qualification.trim(),
-            medical_registration_number: payload.medicalRegistrationNumber.trim().toUpperCase(),
-            experience: payload.experience,
-            clinic_name: payload.clinicName?.trim() || null,
-          },
-        },
-      });
+    await apiFetch<{ available: boolean }>('/api/auth/register/check', {
+      method: 'POST',
+      body: {
+        email: payload.email,
+        phone: payload.phone,
+        medicalRegistrationNumber: payload.medicalRegistrationNumber,
+      },
+    });
 
-      if (error) {
-        throw mapSupabaseAuthError(error);
-      }
-      if (!data.user) {
-        throw new ApiRequestError(500, 'Unable to create Supabase user account.', 'SUPABASE_SIGNUP_FAILED');
-      }
-      if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
-        throw new ApiRequestError(
-          409,
-          'An account with this email address is already registered. Please sign in or reset your password.',
-          'EMAIL_ALREADY_REGISTERED'
-        );
-      }
-
-      return apiFetch<AuthActionResponse>('/api/auth/register/doctor', {
-        method: 'POST',
-        body: {
-          fullName: payload.fullName,
-          email: payload.email,
-          phone: payload.phone,
-          supabaseUserId: data.user.id,
-          specialization: payload.specialization,
-          qualification: payload.qualification,
-          medicalRegistrationNumber: payload.medicalRegistrationNumber,
+    const { data, error } = await sb.auth.signUp({
+      email: payload.email.trim(),
+      password: payload.password,
+      options: {
+        emailRedirectTo: getAuthRedirectUrl('/verify-email'),
+        data: {
+          full_name: payload.fullName.trim(),
+          phone: payload.phone.trim(),
+          requested_role: 'DOCTOR',
+          specialization: payload.specialization.trim(),
+          qualification: payload.qualification.trim(),
+          medical_registration_number: payload.medicalRegistrationNumber.trim().toUpperCase(),
           experience: payload.experience,
-          clinicName: payload.clinicName,
-          acceptTerms: payload.acceptTerms,
+          clinic_name: payload.clinicName?.trim() || null,
         },
-      });
+      },
+    });
+
+    if (error) {
+      throw mapSupabaseAuthError(error);
+    }
+    if (!data.user) {
+      throw new ApiRequestError(500, 'Unable to create Supabase user account.', 'SUPABASE_SIGNUP_FAILED');
+    }
+    if (Array.isArray(data.user.identities) && data.user.identities.length === 0) {
+      throw new ApiRequestError(
+        409,
+        'An account with this email address is already registered. Please sign in or reset your password.',
+        'EMAIL_ALREADY_REGISTERED'
+      );
     }
 
-    const res = await apiFetch<AuthActionResponse>('/api/auth/register/doctor', {
+    return apiFetch<AuthActionResponse>('/api/auth/register/doctor', {
       method: 'POST',
-      body: payload,
+      body: {
+        fullName: payload.fullName,
+        email: payload.email,
+        phone: payload.phone,
+        supabaseUserId: data.user.id,
+        specialization: payload.specialization,
+        qualification: payload.qualification,
+        medicalRegistrationNumber: payload.medicalRegistrationNumber,
+        experience: payload.experience,
+        clinicName: payload.clinicName,
+        acceptTerms: payload.acceptTerms,
+      },
     });
-    if (res.csrfToken) setCsrfToken(res.csrfToken);
-    return res;
   },
 
   async login(payload: { email: string; password: string }): Promise<AuthActionResponse> {
-    if (isSupabaseConfigured && supabase) {
-      const { data, error } = await supabase.auth.signInWithPassword({
-        email: payload.email.trim(),
-        password: payload.password,
-      });
+    const sb = requireSupabaseClient();
 
-      if (error) {
-        throw mapSupabaseAuthError(error);
-      }
-      if (!data.session) {
-        throw new ApiRequestError(
-          403,
-          'Please verify your email address before signing in.',
-          'EMAIL_NOT_CONFIRMED'
-        );
-      }
+    const { data, error } = await sb.auth.signInWithPassword({
+      email: payload.email.trim(),
+      password: payload.password,
+    });
 
-      await supabase.auth.getUser();
-      return apiFetch<AuthActionResponse>('/api/auth/supabase/sync', {
-        method: 'POST',
-      });
+    if (error) {
+      throw mapSupabaseAuthError(error);
+    }
+    if (!data.session) {
+      throw new ApiRequestError(
+        403,
+        'Please verify your email address before signing in.',
+        'EMAIL_NOT_CONFIRMED'
+      );
     }
 
-    const res = await apiFetch<AuthActionResponse>('/api/auth/login', {
+    await sb.auth.getUser();
+    return apiFetch<AuthActionResponse>('/api/auth/supabase/sync', {
       method: 'POST',
-      body: payload,
     });
-    if (res.csrfToken) setCsrfToken(res.csrfToken);
-    return res;
   },
 
   async logout(): Promise<{ message: string }> {
-    if (isSupabaseConfigured && supabase) {
-      await apiFetch<{ message: string }>('/api/auth/logout', {
-        method: 'POST',
-        includeCsrf: true,
-      }).catch(() => undefined);
-      await supabase.auth.signOut();
-      setCsrfToken(null);
-      return { message: 'Signed out successfully.' };
-    }
-
-    const res = await apiFetch<{ message: string }>('/api/auth/logout', {
+    await apiFetch<{ message: string }>('/api/auth/logout', {
       method: 'POST',
       includeCsrf: true,
-    });
+    }).catch(() => undefined);
+    if (supabase) {
+      await supabase.auth.signOut();
+    }
     setCsrfToken(null);
-    return res;
+    return { message: 'Signed out successfully.' };
   },
 
   async syncSupabaseSession(): Promise<AuthActionResponse> {
@@ -342,27 +325,21 @@ export const authApi = {
   },
 
   async resendVerification(email: string): Promise<{ message: string }> {
-    if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase.auth.resend({
-        type: 'signup',
-        email: email.trim(),
-        options: {
-          emailRedirectTo: getAuthRedirectUrl('/verify-email'),
-        },
-      });
-      if (error) {
-        throw mapSupabaseAuthError(error);
-      }
-      return {
-        message:
-          'If an unverified account matches that email address, a new confirmation link has been sent.',
-      };
-    }
-
-    return apiFetch<{ message: string }>('/api/auth/resend-verification', {
-      method: 'POST',
-      body: { email },
+    const sb = requireSupabaseClient();
+    const { error } = await sb.auth.resend({
+      type: 'signup',
+      email: email.trim(),
+      options: {
+        emailRedirectTo: getAuthRedirectUrl('/verify-email'),
+      },
     });
+    if (error) {
+      throw mapSupabaseAuthError(error);
+    }
+    return {
+      message:
+        'If an unverified account matches that email address, a new confirmation link has been sent.',
+    };
   },
 
   sendPhoneOtp(phone?: string): Promise<{ message: string; devMockProvider?: boolean }> {
@@ -384,23 +361,17 @@ export const authApi = {
   },
 
   async forgotPassword(email: string): Promise<{ message: string }> {
-    if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase.auth.resetPasswordForEmail(email.trim(), {
-        redirectTo: getAuthRedirectUrl('/reset-password'),
-      });
-      if (error) {
-        throw mapSupabaseAuthError(error);
-      }
-      return {
-        message:
-          'If an account matches that email address, a password reset link has been sent.',
-      };
-    }
-
-    return apiFetch<{ message: string }>('/api/auth/forgot-password', {
-      method: 'POST',
-      body: { email },
+    const sb = requireSupabaseClient();
+    const { error } = await sb.auth.resetPasswordForEmail(email.trim(), {
+      redirectTo: getAuthRedirectUrl('/reset-password'),
     });
+    if (error) {
+      throw mapSupabaseAuthError(error);
+    }
+    return {
+      message:
+        'If an account matches that email address, a password reset link has been sent.',
+    };
   },
 
   async resetPassword(payload: {
@@ -408,23 +379,17 @@ export const authApi = {
     password: string;
     confirmPassword: string;
   }): Promise<{ message: string }> {
-    if (isSupabaseConfigured && supabase) {
-      const { error } = await supabase.auth.updateUser({
-        password: payload.password,
-      });
-      if (error) {
-        throw mapSupabaseAuthError(error);
-      }
-      await supabase.auth.signOut().catch(() => undefined);
-      return {
-        message: 'Your password has been updated. Please sign in with your new password.',
-      };
-    }
-
-    return apiFetch<{ message: string }>('/api/auth/reset-password', {
-      method: 'POST',
-      body: payload,
+    const sb = requireSupabaseClient();
+    const { error } = await sb.auth.updateUser({
+      password: payload.password,
     });
+    if (error) {
+      throw mapSupabaseAuthError(error);
+    }
+    await sb.auth.signOut().catch(() => undefined);
+    return {
+      message: 'Your password has been updated. Please sign in with your new password.',
+    };
   },
 
   getDevOutbox(): Promise<DevOutboxResponse> {
