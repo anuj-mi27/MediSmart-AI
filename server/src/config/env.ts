@@ -3,16 +3,18 @@ import { z } from 'zod';
 
 dotenv.config();
 
+const nonEmptySecret = z.string().min(32, 'Secret must be at least 32 characters');
+
 const envSchema = z.object({
   NODE_ENV: z.enum(['development', 'test', 'production']).default('development'),
   PORT: z.coerce.number().int().positive().default(4000),
-  APP_ORIGIN: z.string().url().default('http://localhost:5173'),
-  CORS_ORIGINS: z.string().default('http://localhost:5173'),
-  DATABASE_URL: z.string().min(1, 'DATABASE_URL is required'),
+  APP_ORIGIN: z.string().optional().default(''),
+  CORS_ORIGINS: z.string().optional().default(''),
+  DATABASE_URL: z.string().optional().default(''),
 
-  SESSION_SECRET: z.string().min(32, 'SESSION_SECRET must be at least 32 characters'),
-  TOKEN_HMAC_SECRET: z.string().min(32, 'TOKEN_HMAC_SECRET must be at least 32 characters'),
-  OTP_HMAC_SECRET: z.string().min(32, 'OTP_HMAC_SECRET must be at least 32 characters'),
+  SESSION_SECRET: z.string().optional().default(''),
+  TOKEN_HMAC_SECRET: z.string().optional().default(''),
+  OTP_HMAC_SECRET: z.string().optional().default(''),
 
   SESSION_TTL_HOURS: z.coerce.number().int().positive().default(24),
   SESSION_ROTATE_MINUTES: z.coerce.number().int().positive().default(15),
@@ -20,6 +22,10 @@ const envSchema = z.object({
   PHONE_OTP_TTL_MINUTES: z.coerce.number().int().positive().default(10),
   PHONE_OTP_MAX_ATTEMPTS: z.coerce.number().int().positive().default(5),
   PASSWORD_RESET_TTL_MINUTES: z.coerce.number().int().positive().default(20),
+  CROSS_SITE_COOKIES: z
+    .string()
+    .optional()
+    .transform((v) => v === 'true'),
 
   SMTP_HOST: z.string().optional().default(''),
   SMTP_PORT: z.coerce.number().int().positive().default(587),
@@ -46,26 +52,66 @@ const envSchema = z.object({
 });
 
 const parsed = envSchema.safeParse(process.env);
-
 if (!parsed.success) {
   console.error('Invalid environment configuration:', parsed.error.flatten().fieldErrors);
   throw new Error('Environment configuration validation failed.');
 }
 
-export const env = parsed.data;
+const raw = parsed.data;
 
-if (env.NODE_ENV === 'production') {
-  if (env.SMS_PROVIDER === 'dev-mock') {
-    throw new Error('SMS_PROVIDER=dev-mock is strictly forbidden in production.');
-  }
-  if (!env.SMTP_HOST || !env.SMTP_USER || !env.SMTP_PASS) {
-    throw new Error('SMTP configuration is required in production.');
-  }
-  if (!env.TWILIO_ACCOUNT_SID || !env.TWILIO_AUTH_TOKEN || !env.TWILIO_FROM_NUMBER) {
-    throw new Error('Twilio SMS credentials are required in production.');
-  }
+const vercelProductionOrigin = process.env.VERCEL_PROJECT_PRODUCTION_URL
+  ? `https://${process.env.VERCEL_PROJECT_PRODUCTION_URL.trim()}`
+  : '';
+const vercelDeploymentOrigin = process.env.VERCEL_URL
+  ? `https://${process.env.VERCEL_URL.trim()}`
+  : '';
+const vercelBranchOrigin = process.env.VERCEL_BRANCH_URL
+  ? `https://${process.env.VERCEL_BRANCH_URL.trim()}`
+  : '';
+
+const resolvedAppOrigin = (
+  raw.APP_ORIGIN.trim() ||
+  vercelProductionOrigin ||
+  vercelDeploymentOrigin ||
+  'http://localhost:5173'
+).replace(/\/+$/, '');
+
+export const env = {
+  ...raw,
+  APP_ORIGIN: resolvedAppOrigin,
+  CORS_ORIGINS: raw.CORS_ORIGINS.trim() || resolvedAppOrigin,
+};
+
+export const missingCriticalEnvVars: string[] = [];
+
+if (!env.DATABASE_URL.trim()) {
+  missingCriticalEnvVars.push('DATABASE_URL');
+}
+if (!nonEmptySecret.safeParse(env.SESSION_SECRET).success) {
+  missingCriticalEnvVars.push('SESSION_SECRET (min 32 chars)');
+}
+if (!nonEmptySecret.safeParse(env.TOKEN_HMAC_SECRET).success) {
+  missingCriticalEnvVars.push('TOKEN_HMAC_SECRET (min 32 chars)');
+}
+if (!nonEmptySecret.safeParse(env.OTP_HMAC_SECRET).success) {
+  missingCriticalEnvVars.push('OTP_HMAC_SECRET (min 32 chars)');
 }
 
-export const allowedCorsOrigins = env.CORS_ORIGINS.split(',')
-  .map((o) => o.trim())
-  .filter(Boolean);
+if (missingCriticalEnvVars.length > 0) {
+  console.error(
+    `[env] Missing required backend environment variables: ${missingCriticalEnvVars.join(', ')}`
+  );
+}
+
+export const allowedCorsOrigins = Array.from(
+  new Set(
+    [
+      ...env.CORS_ORIGINS.split(',').map((o) => o.trim().replace(/\/+$/, '')),
+      env.APP_ORIGIN,
+      vercelProductionOrigin,
+      vercelDeploymentOrigin,
+      vercelBranchOrigin,
+      ...(env.NODE_ENV !== 'production' ? ['http://localhost:5173', 'http://127.0.0.1:5173'] : []),
+    ].filter(Boolean)
+  )
+);

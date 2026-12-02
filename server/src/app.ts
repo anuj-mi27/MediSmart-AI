@@ -1,5 +1,7 @@
 import cookieParser from 'cookie-parser';
 import express from 'express';
+import { missingCriticalEnvVars } from './config/env.js';
+import { prisma } from './config/prisma.js';
 import { attachOptionalSession } from './middleware/authMiddleware.js';
 import { errorHandler } from './middleware/errorHandler.js';
 import {
@@ -27,15 +29,50 @@ export function createApp() {
   app.use(express.json({ limit: '100kb' }));
   app.use(cookieParser());
   app.use(enforceSameOriginOnMutations);
-  app.use(attachOptionalSession);
 
-  app.get('/api/health', (_req, res) => {
-    res.status(200).json({
-      status: 'ok',
-      service: 'medismart-ai-auth',
-      phase: 2,
+  app.get('/api/health', async (req, res) => {
+    const isMisconfigured = missingCriticalEnvVars.length > 0;
+    let databaseStatus: 'not_checked' | 'connected' | 'unavailable' = 'not_checked';
+
+    if (req.query.db === '1') {
+      if (missingCriticalEnvVars.includes('DATABASE_URL')) {
+        databaseStatus = 'unavailable';
+      } else {
+        try {
+          await prisma.$queryRaw`SELECT 1`;
+          databaseStatus = 'connected';
+        } catch {
+          databaseStatus = 'unavailable';
+        }
+      }
+    }
+
+    res.status(isMisconfigured || databaseStatus === 'unavailable' ? 503 : 200).json({
+      status: isMisconfigured ? 'misconfigured' : 'ok',
+      service: 'medismart-ai-api',
+      database: databaseStatus,
+      ...(isMisconfigured ? { missingEnvVars: missingCriticalEnvVars } : {}),
     });
   });
+
+  // Fail safely with explicit JSON diagnostic error if core database/secret env vars are missing
+  app.use('/api', (req, res, next) => {
+    if (req.path === '/health') {
+      return next();
+    }
+    if (missingCriticalEnvVars.length > 0) {
+      res.status(503).json({
+        error: {
+          code: 'SERVER_CONFIG_INCOMPLETE',
+          message: `Server configuration is incomplete. Set required environment variables: ${missingCriticalEnvVars.join(', ')}.`,
+        },
+      });
+      return;
+    }
+    return next();
+  });
+
+  app.use(attachOptionalSession);
 
   app.use('/api/auth', authRouter);
   app.use('/api/ai', aiRouter);

@@ -1,3 +1,9 @@
+import {
+  apiRequest,
+  formatHttpFallbackMessage,
+  getCsrfToken,
+  resolveApiUrl,
+} from './apiClient';
 import { ApiRequestError } from './authApi';
 import type { MedicalRecordCategory } from './patientApi';
 
@@ -123,12 +129,7 @@ export function formatFileSize(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
 }
 
-function readCsrfCookie(): string | null {
-  const match = document.cookie.match(/(?:^|;\s*)medismart_csrf=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : null;
-}
-
-async function recordsJsonFetch<T>(
+function recordsJsonFetch<T>(
   path: string,
   options: {
     method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
@@ -136,33 +137,10 @@ async function recordsJsonFetch<T>(
     includeCsrf?: boolean;
   } = {}
 ): Promise<T> {
-  const headers: Record<string, string> = {};
-  if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-  }
-  if (options.includeCsrf) {
-    const csrf = readCsrfCookie();
-    if (csrf) headers['X-CSRF-Token'] = csrf;
-  }
-
-  const response = await fetch(path, {
-    method: options.method ?? 'GET',
-    credentials: 'include',
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  return apiRequest<T>(path, {
+    ...options,
+    fallbackErrorMessage: 'Unable to process medical record request.',
   });
-
-  const contentType = response.headers.get('content-type') ?? '';
-  const data = contentType.includes('application/json') ? await response.json() : {};
-  if (!response.ok) {
-    throw new ApiRequestError(
-      response.status,
-      data.error?.message || 'Unable to process medical record request.',
-      data.error?.code || 'REQUEST_FAILED',
-      data.error?.details
-    );
-  }
-  return data as T;
 }
 
 function uploadWithProgress<T>(
@@ -172,10 +150,10 @@ function uploadWithProgress<T>(
 ): Promise<T> {
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
-    xhr.open('POST', url, true);
+    xhr.open('POST', resolveApiUrl(url), true);
     xhr.withCredentials = true;
 
-    const csrf = readCsrfCookie();
+    const csrf = getCsrfToken();
     if (csrf) {
       xhr.setRequestHeader('X-CSRF-Token', csrf);
     }
@@ -203,10 +181,14 @@ function uploadWithProgress<T>(
             code?: string;
             details?: Record<string, string[]>;
           }) ?? {};
+        const fallback = formatHttpFallbackMessage(
+          xhr.status || 500,
+          'Document upload failed.'
+        );
         reject(
           new ApiRequestError(
             xhr.status || 500,
-            errObj.message || 'Document upload failed.',
+            errObj.message || fallback,
             errObj.code || 'UPLOAD_FAILED',
             errObj.details
           )
@@ -215,7 +197,13 @@ function uploadWithProgress<T>(
     };
 
     xhr.onerror = () => {
-      reject(new ApiRequestError(0, 'Network error while uploading document.', 'NETWORK_ERROR'));
+      reject(
+        new ApiRequestError(
+          0,
+          'Unable to connect to the server while uploading document.',
+          'NETWORK_ERROR'
+        )
+      );
     };
 
     xhr.send(formData);
@@ -227,17 +215,29 @@ export async function fetchAuthorizedRecordBlob(
   disposition: 'inline' | 'attachment'
 ): Promise<{ blob: Blob; filename: string }> {
   const separator = downloadUrl.includes('?') ? '&' : '?';
-  const response = await fetch(`${downloadUrl}${separator}disposition=${disposition}`, {
-    method: 'GET',
-    credentials: 'include',
-  });
+  const target = resolveApiUrl(`${downloadUrl}${separator}disposition=${disposition}`);
+
+  let response: Response;
+  try {
+    response = await fetch(target, {
+      method: 'GET',
+      credentials: 'include',
+    });
+  } catch {
+    throw new ApiRequestError(
+      0,
+      'Unable to connect to the server while retrieving the document.',
+      'NETWORK_ERROR'
+    );
+  }
 
   if (!response.ok) {
     const contentType = response.headers.get('content-type') ?? '';
     const data = contentType.includes('application/json') ? await response.json() : {};
     throw new ApiRequestError(
       response.status,
-      data.error?.message || 'Unable to access document file.',
+      data.error?.message ||
+        formatHttpFallbackMessage(response.status, 'Unable to access document file.'),
       data.error?.code || 'DOCUMENT_ACCESS_DENIED'
     );
   }

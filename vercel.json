@@ -1,0 +1,16 @@
+{
+  "$schema": "https://openapi.vercel.sh/vercel.json",
+  "buildCommand": "npx prisma generate && npm run build",
+  "outputDirectory": "dist",
+  "functions": {
+    "api/[...all].js": {
+      "includeFiles": "{dist-server/**,prisma/schema.prisma,node_modules/.prisma/**}"
+    }
+  },
+  "rewrites": [
+    {
+      "source": "/((?!api/).*)",
+      "destination": "/index.html"
+    }
+  ]
+}

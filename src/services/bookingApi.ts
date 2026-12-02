@@ -1,4 +1,4 @@
-import { ApiRequestError } from './authApi';
+import { apiRequest } from './apiClient';
 
 export type BookingAppointmentStatus =
   | 'PENDING'
@@ -172,12 +172,7 @@ export interface AppointmentDetail {
   updatedAt: string;
 }
 
-function readCsrfCookie(): string | null {
-  const match = document.cookie.match(/(?:^|;\s*)medismart_csrf=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : null;
-}
-
-async function bookingFetch<T>(
+function bookingFetch<T>(
   path: string,
   options: {
     method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -185,37 +180,10 @@ async function bookingFetch<T>(
     includeCsrf?: boolean;
   } = {}
 ): Promise<T> {
-  const headers: Record<string, string> = {};
-  if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-  }
-  if (options.includeCsrf) {
-    const csrf = readCsrfCookie();
-    if (csrf) {
-      headers['X-CSRF-Token'] = csrf;
-    }
-  }
-
-  const response = await fetch(path, {
-    method: options.method ?? 'GET',
-    credentials: 'include',
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  return apiRequest<T>(path, {
+    ...options,
+    fallbackErrorMessage: 'Unable to process booking request.',
   });
-
-  const contentType = response.headers.get('content-type') ?? '';
-  const data = contentType.includes('application/json') ? await response.json() : {};
-
-  if (!response.ok) {
-    throw new ApiRequestError(
-      response.status,
-      data.error?.message || 'Unable to process booking request.',
-      data.error?.code || 'REQUEST_FAILED',
-      data.error?.details
-    );
-  }
-
-  return data as T;
 }
 
 export const bookingApi = {

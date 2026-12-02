@@ -12,20 +12,22 @@ function getSessionExpirationDate(): Date {
 
 export function setSessionCookies(res: Response, rawSessionToken: string, csrfToken: string): void {
   const isProd = env.NODE_ENV === 'production';
+  const sameSite: 'none' | 'lax' = env.CROSS_SITE_COOKIES ? 'none' : 'lax';
+  const secure = isProd || env.CROSS_SITE_COOKIES;
   const maxAgeMs = env.SESSION_TTL_HOURS * 60 * 60 * 1000;
 
   res.cookie(SESSION_COOKIE_NAME, rawSessionToken, {
     httpOnly: true,
-    secure: isProd,
-    sameSite: 'lax',
+    secure,
+    sameSite,
     path: '/',
     maxAge: maxAgeMs,
   });
 
   res.cookie(CSRF_COOKIE_NAME, csrfToken, {
     httpOnly: false,
-    secure: isProd,
-    sameSite: 'lax',
+    secure,
+    sameSite,
     path: '/',
     maxAge: maxAgeMs,
   });
@@ -33,16 +35,18 @@ export function setSessionCookies(res: Response, rawSessionToken: string, csrfTo
 
 export function clearSessionCookies(res: Response): void {
   const isProd = env.NODE_ENV === 'production';
+  const sameSite: 'none' | 'lax' = env.CROSS_SITE_COOKIES ? 'none' : 'lax';
+  const secure = isProd || env.CROSS_SITE_COOKIES;
   res.clearCookie(SESSION_COOKIE_NAME, {
     httpOnly: true,
-    secure: isProd,
-    sameSite: 'lax',
+    secure,
+    sameSite,
     path: '/',
   });
   res.clearCookie(CSRF_COOKIE_NAME, {
     httpOnly: false,
-    secure: isProd,
-    sameSite: 'lax',
+    secure,
+    sameSite,
     path: '/',
   });
 }

@@ -28,7 +28,8 @@ export const corsMiddleware = cors({
     if (!origin) {
       return callback(null, true);
     }
-    if (allowedCorsOrigins.includes(origin)) {
+    const cleanOrigin = origin.replace(/\/+$/, '');
+    if (allowedCorsOrigins.includes(cleanOrigin)) {
       return callback(null, true);
     }
     return callback(new AppError(403, 'Origin not permitted by CORS policy.', 'CORS_FORBIDDEN'));
@@ -39,15 +40,24 @@ export const corsMiddleware = cors({
 });
 
 /**
- * Validates Origin/Referer on mutating requests when provided by browsers.
+ * Validates Origin on mutating requests when provided by browsers.
  */
 export function enforceSameOriginOnMutations(req: Request, _res: Response, next: NextFunction) {
   if (['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
     return next();
   }
 
-  const origin = req.get('origin');
-  if (origin && !allowedCorsOrigins.includes(origin)) {
+  const origin = req.get('origin')?.replace(/\/+$/, '');
+  if (!origin) {
+    return next();
+  }
+
+  const requestHost = req.get('host');
+  const matchesRequestHost =
+    Boolean(requestHost) &&
+    (origin === `https://${requestHost}` || origin === `http://${requestHost}`);
+
+  if (!matchesRequestHost && !allowedCorsOrigins.includes(origin)) {
     return next(new AppError(403, 'Cross-site request blocked.', 'CSRF_ORIGIN_BLOCKED'));
   }
 

@@ -121,6 +121,35 @@ npm run build
 
 ---
 
+## Deploying to Vercel
+
+MediSmart AI includes both [vercel.json](vercel.json) and the Express serverless adapter [api/[...all].js](api/[...all].js), so both the Vite React frontend (`/`) and backend REST API (`/api/*`) deploy together on Vercel with SPA fallback routing enabled.
+
+### Required Vercel Environment Variables (Production & Preview)
+
+Configure these in **Vercel Project → Settings → Environment Variables**:
+
+- **Database (Required):**
+  - `DATABASE_URL`: Production PostgreSQL connection string (e.g., Neon, Supabase, or Vercel Postgres with SSL `?sslmode=require`). Run `npx prisma migrate deploy` once against the production DB before first login/registration.
+- **Session & Crypto Secrets (Required — 32+ random characters each):**
+  - `SESSION_SECRET`
+  - `TOKEN_HMAC_SECRET`
+  - `OTP_HMAC_SECRET`
+- **Origin & Cookie Settings (Optional on same-origin Vercel, required if splitting frontend/backend):**
+  - `APP_ORIGIN`: `https://mediismartai.vercel.app` (auto-inferred from Vercel system env vars when omitted)
+  - `CORS_ORIGINS`: `https://mediismartai.vercel.app`
+  - `CROSS_SITE_COOKIES`: `false` for same-origin Vercel deployment (`true` only if hosting frontend and backend on separate domains via `VITE_API_URL`)
+  - `VITE_API_URL`: Leave empty when using Vercel's built-in `/api/*` serverless routes; set to `<BACKEND_ORIGIN>/api` if deploying Express separately.
+- **Email Verification Provider (Required for registration & password reset in production):**
+  - `SMTP_HOST`, `SMTP_PORT`, `SMTP_SECURE`, `SMTP_USER`, `SMTP_PASS`, `EMAIL_FROM`
+- **SMS OTP Provider (Required for phone verification in production):**
+  - `SMS_PROVIDER`: `"twilio"`
+  - `TWILIO_ACCOUNT_SID`, `TWILIO_AUTH_TOKEN`, `TWILIO_FROM_NUMBER`
+- **AI Health Assistant (Required for live `/patient/assistant` completions):**
+  - `AI_PROVIDER` (`gemini` | `openai` | `anthropic`), `AI_MODEL`, `AI_API_KEY`
+
+---
+
 ## Production Notes
 
 - **Private Document Storage:** [storageService.ts](server/src/services/storageService.ts) defines a `PrivateStorageProvider` abstraction (`saveFile`, `readFile`, `deleteFile`) intended to be backed by encrypted private cloud object storage (e.g., S3, GCS, or Azure Blob Storage with Block Public Access) in production deployments.

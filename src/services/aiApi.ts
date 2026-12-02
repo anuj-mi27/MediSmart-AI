@@ -1,4 +1,4 @@
-import { ApiRequestError } from './authApi';
+import { apiRequest } from './apiClient';
 
 export interface AiStatusResponse {
   configured: boolean;
@@ -32,12 +32,7 @@ export interface AiConversationDetail extends AiConversationSummary {
   messages: AiChatMessageItem[];
 }
 
-function readCsrfCookie(): string | null {
-  const match = document.cookie.match(/(?:^|;\s*)medismart_csrf=([^;]+)/);
-  return match ? decodeURIComponent(match[1]) : null;
-}
-
-async function aiFetch<T>(
+function aiFetch<T>(
   path: string,
   options: {
     method?: 'GET' | 'POST' | 'PUT' | 'DELETE';
@@ -45,33 +40,10 @@ async function aiFetch<T>(
     includeCsrf?: boolean;
   } = {}
 ): Promise<T> {
-  const headers: Record<string, string> = {};
-  if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-  }
-  if (options.includeCsrf) {
-    const csrf = readCsrfCookie();
-    if (csrf) headers['X-CSRF-Token'] = csrf;
-  }
-
-  const response = await fetch(path, {
-    method: options.method ?? 'GET',
-    credentials: 'include',
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  return apiRequest<T>(path, {
+    ...options,
+    fallbackErrorMessage: 'Unable to process AI assistant request.',
   });
-
-  const contentType = response.headers.get('content-type') ?? '';
-  const data = contentType.includes('application/json') ? await response.json() : {};
-  if (!response.ok) {
-    throw new ApiRequestError(
-      response.status,
-      data.error?.message || 'Unable to process AI assistant request.',
-      data.error?.code || 'AI_REQUEST_FAILED',
-      data.error?.details
-    );
-  }
-  return data as T;
 }
 
 export const aiApi = {

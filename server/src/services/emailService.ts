@@ -1,5 +1,6 @@
 import nodemailer from 'nodemailer';
 import { env } from '../config/env.js';
+import { AppError } from '../utils/httpError.js';
 import { maskEmail } from '../utils/normalize.js';
 
 export interface DevOutboxEmail {
@@ -110,8 +111,12 @@ function renderMediSmartEmailTemplate(params: {
 
 let cachedTransporter: nodemailer.Transporter | null = null;
 
+export function isEmailProviderConfigured(): boolean {
+  return Boolean(env.SMTP_HOST.trim());
+}
+
 function getTransporter(): nodemailer.Transporter | null {
-  if (!env.SMTP_HOST) return null;
+  if (!isEmailProviderConfigured()) return null;
   if (!cachedTransporter) {
     cachedTransporter = nodemailer.createTransport({
       host: env.SMTP_HOST,
@@ -140,18 +145,34 @@ async function dispatchEmail(params: {
   const transporter = getTransporter();
 
   if (transporter) {
-    await transporter.sendMail({
-      from: env.EMAIL_FROM,
-      to: params.toEmail,
-      subject: params.subject,
-      html: params.html,
-      text: params.text,
-    });
-    return;
+    try {
+      await transporter.sendMail({
+        from: env.EMAIL_FROM,
+        to: params.toEmail,
+        subject: params.subject,
+        html: params.html,
+        text: params.text,
+      });
+      return;
+    } catch (err) {
+      console.error(
+        '[email] SMTP dispatch failed:',
+        err instanceof Error ? err.message : 'Unknown error'
+      );
+      throw new AppError(
+        503,
+        'Verification email service is temporarily unavailable. Please try again later.',
+        'VERIFICATION_EMAIL_UNAVAILABLE'
+      );
+    }
   }
 
   if (env.NODE_ENV === 'production') {
-    throw new Error('Transactional email provider is not configured in production.');
+    throw new AppError(
+      503,
+      'Verification email service is not configured on the server (SMTP_HOST, SMTP_USER, SMTP_PASS).',
+      'VERIFICATION_EMAIL_UNAVAILABLE'
+    );
   }
 
   // Explicitly labeled development/test-only email capture (never silently marks emails verified)

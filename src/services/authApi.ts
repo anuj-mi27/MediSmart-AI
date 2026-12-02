@@ -1,3 +1,11 @@
+import {
+  apiRequest,
+  ApiRequestError,
+  setCsrfToken,
+  type ApiErrorPayload,
+} from './apiClient';
+
+export { ApiRequestError, setCsrfToken, type ApiErrorPayload };
 export type UserRole = 'PATIENT' | 'DOCTOR' | 'ADMIN';
 export type AccountStatus = 'PENDING_VERIFICATION' | 'ACTIVE' | 'SUSPENDED' | 'LOCKED';
 export type DoctorVerificationStatus = 'PENDING' | 'VERIFIED' | 'REJECTED' | 'NEEDS_ADDITIONAL_INFO';
@@ -22,47 +30,7 @@ export interface AuthUser {
   createdAt: string;
 }
 
-export interface ApiErrorPayload {
-  error?: {
-    code?: string;
-    message?: string;
-    details?: Record<string, string[]>;
-  };
-}
-
-export class ApiRequestError extends Error {
-  public readonly status: number;
-  public readonly code: string;
-  public readonly details?: Record<string, string[]>;
-
-  constructor(
-    status: number,
-    message: string,
-    code = 'REQUEST_FAILED',
-    details?: Record<string, string[]>
-  ) {
-    super(message);
-    this.status = status;
-    this.code = code;
-    this.details = details;
-  }
-}
-
-let currentCsrfToken: string | null = null;
-
-export function setCsrfToken(token: string | null) {
-  currentCsrfToken = token;
-}
-
-function readCsrfCookie(): string | null {
-  if (typeof document === 'undefined') return null;
-  const match = document.cookie
-    .split('; ')
-    .find((row) => row.startsWith('medismart_csrf='));
-  return match ? decodeURIComponent(match.split('=')[1]) : null;
-}
-
-async function apiFetch<T>(
+function apiFetch<T>(
   path: string,
   options: {
     method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -70,39 +38,10 @@ async function apiFetch<T>(
     includeCsrf?: boolean;
   } = {}
 ): Promise<T> {
-  const headers: Record<string, string> = {};
-  if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-  }
-  if (options.includeCsrf) {
-    const csrf = readCsrfCookie() ?? currentCsrfToken;
-    if (csrf) {
-      headers['X-CSRF-Token'] = csrf;
-    }
-  }
-
-  const response = await fetch(path, {
-    method: options.method ?? 'GET',
-    credentials: 'include',
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  return apiRequest<T>(path, {
+    ...options,
+    fallbackErrorMessage: 'Unable to complete request. Please try again.',
   });
-
-  const contentType = response.headers.get('content-type') ?? '';
-  const data = contentType.includes('application/json')
-    ? ((await response.json()) as T & ApiErrorPayload)
-    : ({} as T & ApiErrorPayload);
-
-  if (!response.ok) {
-    throw new ApiRequestError(
-      response.status,
-      data.error?.message || 'Unable to complete request. Please try again.',
-      data.error?.code || 'REQUEST_FAILED',
-      data.error?.details
-    );
-  }
-
-  return data;
 }
 
 export interface AuthSessionResponse {

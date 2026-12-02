@@ -1,4 +1,5 @@
 import { env } from '../config/env.js';
+import { AppError } from '../utils/httpError.js';
 import { maskPhone } from '../utils/normalize.js';
 
 export interface DevMockSmsOtp {
@@ -18,7 +19,11 @@ export async function sendSmsOtp(params: {
 }): Promise<{ provider: 'twilio' | 'dev-mock' }> {
   if (env.SMS_PROVIDER === 'twilio') {
     if (!env.TWILIO_ACCOUNT_SID || !env.TWILIO_AUTH_TOKEN || !env.TWILIO_FROM_NUMBER) {
-      throw new Error('Twilio SMS credentials are missing.');
+      throw new AppError(
+        503,
+        'Verification SMS service credentials are missing on the server.',
+        'SMS_SERVICE_UNAVAILABLE'
+      );
     }
 
     const endpoint = `https://api.twilio.com/2010-04-01/Accounts/${encodeURIComponent(
@@ -45,14 +50,22 @@ export async function sendSmsOtp(params: {
     });
 
     if (!response.ok) {
-      throw new Error(`SMS provider failed with status ${response.status}.`);
+      throw new AppError(
+        503,
+        'SMS verification service is temporarily unavailable. Please try again later.',
+        'SMS_SERVICE_UNAVAILABLE'
+      );
     }
 
     return { provider: 'twilio' };
   }
 
   if (env.NODE_ENV === 'production') {
-    throw new Error('Development mock SMS provider cannot be used in production.');
+    throw new AppError(
+      503,
+      'SMS verification provider is not configured in production (set SMS_PROVIDER=twilio and Twilio credentials).',
+      'SMS_SERVICE_UNAVAILABLE'
+    );
   }
 
   devMockSmsOutbox.unshift({

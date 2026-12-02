@@ -1,4 +1,5 @@
-import { ApiRequestError, setCsrfToken } from './authApi';
+import { apiRequest } from './apiClient';
+import { setCsrfToken } from './authApi';
 
 export type AppointmentStatus =
   | 'PENDING'
@@ -122,15 +123,7 @@ export interface ActiveSessionInfo {
   expiresAt: string;
 }
 
-function readCsrfCookie(): string | null {
-  if (typeof document === 'undefined') return null;
-  const match = document.cookie
-    .split('; ')
-    .find((row) => row.startsWith('medismart_csrf='));
-  return match ? decodeURIComponent(match.split('=')[1]) : null;
-}
-
-async function patientFetch<T>(
+function patientFetch<T>(
   path: string,
   options: {
     method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
@@ -138,39 +131,10 @@ async function patientFetch<T>(
     includeCsrf?: boolean;
   } = {}
 ): Promise<T> {
-  const headers: Record<string, string> = {};
-  if (options.body !== undefined) {
-    headers['Content-Type'] = 'application/json';
-  }
-  if (options.includeCsrf) {
-    const csrf = readCsrfCookie();
-    if (csrf) {
-      headers['X-CSRF-Token'] = csrf;
-    }
-  }
-
-  const response = await fetch(path, {
-    method: options.method ?? 'GET',
-    credentials: 'include',
-    headers,
-    body: options.body !== undefined ? JSON.stringify(options.body) : undefined,
+  return apiRequest<T>(path, {
+    ...options,
+    fallbackErrorMessage: 'Unable to load patient data.',
   });
-
-  const contentType = response.headers.get('content-type') ?? '';
-  const data = contentType.includes('application/json')
-    ? await response.json()
-    : {};
-
-  if (!response.ok) {
-    throw new ApiRequestError(
-      response.status,
-      data.error?.message || 'Unable to load patient data.',
-      data.error?.code || 'REQUEST_FAILED',
-      data.error?.details
-    );
-  }
-
-  return data as T;
 }
 
 export const patientApi = {

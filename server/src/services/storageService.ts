@@ -1,5 +1,6 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs/promises';
+import os from 'node:os';
 import path from 'node:path';
 import { env } from '../config/env.js';
 import { AppError } from '../utils/httpError.js';
@@ -30,6 +31,9 @@ const STORAGE_KEY_REGEX = /^rec_[a-f0-9-]{36}\.bin$/;
 function getStorageRoot(): string {
   if (process.env.PRIVATE_STORAGE_DIR?.trim()) {
     return path.resolve(process.env.PRIVATE_STORAGE_DIR.trim());
+  }
+  if (process.env.VERCEL === '1') {
+    return path.join(os.tmpdir(), 'medismart-private-storage');
   }
   const dirName = env.NODE_ENV === 'test' ? '.private_storage_test' : '.private_storage';
   return path.resolve(process.cwd(), dirName);

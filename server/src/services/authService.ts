@@ -165,11 +165,16 @@ export async function registerPatient(
   });
 
   const rawToken = await issueEmailVerificationToken(user.id);
-  await sendVerificationEmail({
-    toEmail: user.email,
-    fullName: user.fullName,
-    rawToken,
-  });
+  try {
+    await sendVerificationEmail({
+      toEmail: user.email,
+      fullName: user.fullName,
+      rawToken,
+    });
+  } catch (err) {
+    await prisma.user.delete({ where: { id: user.id } }).catch(() => undefined);
+    throw err;
+  }
 
   const { csrfToken } = await createSession({
     userId: user.id,
@@ -272,11 +277,16 @@ export async function registerDoctor(
   });
 
   const rawToken = await issueEmailVerificationToken(user.id);
-  await sendVerificationEmail({
-    toEmail: user.email,
-    fullName: user.fullName,
-    rawToken,
-  });
+  try {
+    await sendVerificationEmail({
+      toEmail: user.email,
+      fullName: user.fullName,
+      rawToken,
+    });
+  } catch (err) {
+    await prisma.user.delete({ where: { id: user.id } }).catch(() => undefined);
+    throw err;
+  }
 
   const { csrfToken } = await createSession({
     userId: user.id,
