@@ -1311,6 +1311,14 @@ export async function changeAdminPassword(
     throw new AppError(404, 'Account not found.', 'NOT_FOUND');
   }
 
+  if (!user.passwordHash) {
+    throw new AppError(
+      400,
+      'Password management for this account is handled through Supabase Auth.',
+      'SUPABASE_MANAGED_PASSWORD'
+    );
+  }
+
   const matches = await verifyPassword(user.passwordHash, input.currentPassword);
   if (!matches) {
     await recordAuditLog('ADMIN_PASSWORD_CHANGE_FAILED', {

@@ -15,7 +15,7 @@ export const helmetMiddleware = helmet({
       imgSrc: ["'self'", 'data:', 'blob:'],
       objectSrc: ["'self'", 'blob:'],
       frameSrc: ["'self'", 'blob:'],
-      connectSrc: ["'self'"],
+      connectSrc: ["'self'", 'https://*.supabase.co'],
       frameAncestors: ["'none'"],
     },
   },
@@ -36,7 +36,7 @@ export const corsMiddleware = cors({
   },
   credentials: true,
   methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
-  allowedHeaders: ['Content-Type', 'X-CSRF-Token'],
+  allowedHeaders: ['Content-Type', 'X-CSRF-Token', 'Authorization'],
 });
 
 /**
@@ -75,6 +75,11 @@ export function requireCsrfToken(req: Request, _res: Response, next: NextFunctio
   const session = req.authSession;
   if (!session) {
     return next(new AppError(401, 'Authentication required.', 'UNAUTHORIZED'));
+  }
+
+  // Bearer token authentication via Authorization header is not vulnerable to cookie CSRF.
+  if (session.authMethod === 'bearer') {
+    return next();
   }
 
   const headerToken = req.get('x-csrf-token');

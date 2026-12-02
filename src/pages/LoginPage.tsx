@@ -25,11 +25,13 @@ export function LoginPage() {
   const [password, setPassword] = useState('');
   const [errors, setErrors] = useState<LoginErrors>({});
   const [serverError, setServerError] = useState<string | null>(null);
+  const [needsEmailVerification, setNeedsEmailVerification] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setServerError(null);
+    setNeedsEmailVerification(false);
 
     const nextErrors: LoginErrors = {};
     if (!isValidEmail(email)) {
@@ -63,6 +65,9 @@ export function LoginPage() {
     } catch (err) {
       if (err instanceof ApiRequestError) {
         setServerError(err.message);
+        if (err.code === 'EMAIL_NOT_CONFIRMED') {
+          setNeedsEmailVerification(true);
+        }
       } else {
         setServerError('Unable to sign in right now. Please try again.');
       }
@@ -96,7 +101,17 @@ export function LoginPage() {
           className="mt-5 flex items-start gap-2.5 rounded-lg border border-rose-200 bg-rose-50/70 p-3.5 text-sm text-rose-800"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
-          <span>{serverError}</span>
+          <div className="space-y-1">
+            <p>{serverError}</p>
+            {needsEmailVerification && (
+              <Link
+                to="/verify-pending"
+                className="inline-block text-xs font-semibold text-teal-700 underline underline-offset-2 hover:text-teal-800"
+              >
+                Resend verification email
+              </Link>
+            )}
+          </div>
         </div>
       )}
 

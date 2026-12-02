@@ -7,6 +7,7 @@ import {
   useState,
   type ReactNode,
 } from 'react';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { authApi, type AuthUser } from '../services/authApi';
 
 interface AuthContextValue {
@@ -39,6 +40,22 @@ export function AuthProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     void refreshSession();
+
+    if (!isSupabaseConfigured || !supabase) {
+      return;
+    }
+
+    const { data: listener } = supabase.auth.onAuthStateChange((event) => {
+      if (event === 'SIGNED_OUT') {
+        setUser(null);
+      } else if (event === 'TOKEN_REFRESHED' || event === 'USER_UPDATED') {
+        void refreshSession();
+      }
+    });
+
+    return () => {
+      listener.subscription.unsubscribe();
+    };
   }, [refreshSession]);
 
   const logout = useCallback(async () => {

@@ -1,3 +1,5 @@
+import { getSupabaseAccessToken } from '../lib/supabase';
+
 export interface ApiErrorPayload {
   error?: {
     code?: string;
@@ -94,6 +96,11 @@ export async function apiRequest<T>(
     if (csrf) {
       headers['X-CSRF-Token'] = csrf;
     }
+  }
+
+  const accessToken = await getSupabaseAccessToken();
+  if (accessToken) {
+    headers['Authorization'] = `Bearer ${accessToken}`;
   }
 
   let response: Response;

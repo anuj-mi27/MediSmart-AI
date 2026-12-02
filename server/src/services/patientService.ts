@@ -460,6 +460,14 @@ export async function changePatientPassword(
     throw new AppError(404, 'Account not found.', 'NOT_FOUND');
   }
 
+  if (!user.passwordHash) {
+    throw new AppError(
+      400,
+      'Password management for this account is handled through Supabase Auth.',
+      'SUPABASE_MANAGED_PASSWORD'
+    );
+  }
+
   const matches = await verifyPassword(user.passwordHash, input.currentPassword);
   if (!matches) {
     await recordAuditLog('PATIENT_PASSWORD_CHANGE_FAILED', { ...ctx, userId });
@@ -506,9 +514,19 @@ export async function submitAccountDeletionRequest(
     throw new AppError(404, 'Account not found.', 'NOT_FOUND');
   }
 
-  const matches = await verifyPassword(user.passwordHash, input.currentPassword);
-  if (!matches) {
-    throw new AppError(400, 'Password confirmation failed.', 'INVALID_CURRENT_PASSWORD');
+  if (!user.passwordHash) {
+    throw new AppError(
+      400,
+      'Password management for this account is handled through Supabase Auth.',
+      'SUPABASE_MANAGED_PASSWORD'
+    );
+  }
+
+  if (user.passwordHash) {
+    const matches = await verifyPassword(user.passwordHash, input.currentPassword);
+    if (!matches) {
+      throw new AppError(400, 'Password confirmation failed.', 'INVALID_CURRENT_PASSWORD');
+    }
   }
 
   const requestedAt = new Date();

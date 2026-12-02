@@ -9,6 +9,7 @@ declare global {
         userId: string;
         csrfToken: string;
         lastRotatedAt: Date;
+        authMethod?: 'cookie' | 'bearer';
       };
     }
   }

@@ -4,6 +4,7 @@ import {
   getCsrfToken,
   resolveApiUrl,
 } from './apiClient';
+import { getSupabaseAccessToken } from '../lib/supabase';
 import { ApiRequestError } from './authApi';
 import type { MedicalRecordCategory } from './patientApi';
 
@@ -143,11 +144,13 @@ function recordsJsonFetch<T>(
   });
 }
 
-function uploadWithProgress<T>(
+async function uploadWithProgress<T>(
   url: string,
   formData: FormData,
   onProgress?: (percent: number) => void
 ): Promise<T> {
+  const accessToken = await getSupabaseAccessToken();
+
   return new Promise((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     xhr.open('POST', resolveApiUrl(url), true);
@@ -156,6 +159,9 @@ function uploadWithProgress<T>(
     const csrf = getCsrfToken();
     if (csrf) {
       xhr.setRequestHeader('X-CSRF-Token', csrf);
+    }
+    if (accessToken) {
+      xhr.setRequestHeader('Authorization', `Bearer ${accessToken}`);
     }
 
     xhr.upload.onprogress = (evt) => {
@@ -219,9 +225,11 @@ export async function fetchAuthorizedRecordBlob(
 
   let response: Response;
   try {
+    const accessToken = await getSupabaseAccessToken();
     response = await fetch(target, {
       method: 'GET',
       credentials: 'include',
+      headers: accessToken ? { Authorization: `Bearer ${accessToken}` } : undefined,
     });
   } catch {
     throw new ApiRequestError(

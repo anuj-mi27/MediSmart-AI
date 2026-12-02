@@ -1,6 +1,8 @@
 import { AccountStatus, DoctorVerificationStatus, Role } from '@prisma/client';
 import type { NextFunction, Request, Response } from 'express';
 import { prisma } from '../config/prisma.js';
+import { isSupabaseAuthConfigured, verifySupabaseAccessToken } from '../config/supabase.js';
+import { syncOrResolveSupabaseUser } from '../services/authService.js';
 import {
   clearSessionCookies,
   rotateSessionIfNeeded,
@@ -11,6 +13,32 @@ import { AppError } from '../utils/httpError.js';
 
 export async function attachOptionalSession(req: Request, res: Response, next: NextFunction) {
   try {
+    const authHeader = req.get('authorization');
+    if (authHeader && authHeader.toLowerCase().startsWith('bearer ') && isSupabaseAuthConfigured()) {
+      const accessToken = authHeader.slice(7).trim();
+      if (accessToken) {
+        const sbUser = await verifySupabaseAccessToken(accessToken);
+        if (sbUser) {
+          const user = await syncOrResolveSupabaseUser(sbUser);
+          if (
+            user &&
+            user.accountStatus !== AccountStatus.SUSPENDED &&
+            user.accountStatus !== AccountStatus.LOCKED
+          ) {
+            req.authSession = {
+              id: `supabase:${sbUser.id}`,
+              userId: user.id,
+              csrfToken: '',
+              lastRotatedAt: new Date(),
+              authMethod: 'bearer',
+            };
+            req.authUser = user;
+          }
+        }
+      }
+      return next();
+    }
+
     const rawToken = req.cookies?.[SESSION_COOKIE_NAME];
     if (!rawToken || typeof rawToken !== 'string') {
       return next();

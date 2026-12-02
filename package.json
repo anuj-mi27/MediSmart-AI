@@ -21,6 +21,7 @@
   },
   "dependencies": {
     "@prisma/client": "^6.8.2",
+    "@supabase/supabase-js": "^2.120.0",
     "@types/multer": "^2.3.0",
     "argon2": "^0.43.0",
     "cookie-parser": "^1.4.7",

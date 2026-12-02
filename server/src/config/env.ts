@@ -49,6 +49,12 @@ const envSchema = z.object({
   AI_BASE_URL: z.string().optional().default(''),
   AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(20000),
   AI_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(100).max(4096).default(800),
+
+  // Supabase Auth Configuration
+  SUPABASE_URL: z.string().optional().default(''),
+  SUPABASE_ANON_KEY: z.string().optional().default(''),
+  SUPABASE_PUBLISHABLE_KEY: z.string().optional().default(''),
+  SUPABASE_SERVICE_ROLE_KEY: z.string().optional().default(''),
 });
 
 const parsed = envSchema.safeParse(process.env);
@@ -76,10 +82,29 @@ const resolvedAppOrigin = (
   'http://localhost:5173'
 ).replace(/\/+$/, '');
 
+const resolvedSupabaseUrl = (
+  raw.SUPABASE_URL.trim() ||
+  process.env.VITE_SUPABASE_URL?.trim() ||
+  process.env.NEXT_PUBLIC_SUPABASE_URL?.trim() ||
+  ''
+).replace(/\/+$/, '');
+
+const resolvedSupabaseAnonKey = (
+  raw.SUPABASE_ANON_KEY.trim() ||
+  raw.SUPABASE_PUBLISHABLE_KEY.trim() ||
+  process.env.VITE_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+  process.env.VITE_SUPABASE_ANON_KEY?.trim() ||
+  process.env.NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY?.trim() ||
+  process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY?.trim() ||
+  ''
+);
+
 export const env = {
   ...raw,
   APP_ORIGIN: resolvedAppOrigin,
   CORS_ORIGINS: raw.CORS_ORIGINS.trim() || resolvedAppOrigin,
+  SUPABASE_URL: resolvedSupabaseUrl,
+  SUPABASE_ANON_KEY: resolvedSupabaseAnonKey,
 };
 
 export const missingCriticalEnvVars: string[] = [];

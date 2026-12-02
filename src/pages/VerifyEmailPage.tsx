@@ -6,16 +6,62 @@ import { Button } from '../components/ui/Button';
 import { Card } from '../components/ui/Card';
 import { useAuth } from '../context/AuthContext';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { ApiRequestError, authApi, type AuthActionResponse } from '../services/authApi';
 
-// Deduplicates verification calls across React StrictMode double-mounts for the same token
+// Deduplicates verification calls across React StrictMode double-mounts
 const verificationAttemptCache = new Map<string, Promise<AuthActionResponse>>();
 
-function verifyTokenOnce(token: string): Promise<AuthActionResponse> {
-  const existing = verificationAttemptCache.get(token);
+async function completeSupabaseEmailVerification(params: {
+  code: string;
+  tokenHash: string;
+  otpType: string;
+}): Promise<AuthActionResponse> {
+  if (!supabase) {
+    throw new ApiRequestError(500, 'Supabase client is not configured.', 'SUPABASE_NOT_CONFIGURED');
+  }
+
+  if (params.code) {
+    const { error } = await supabase.auth.exchangeCodeForSession(params.code);
+    if (error) {
+      throw new ApiRequestError(
+        400,
+        error.message || 'This verification link is invalid or has expired.',
+        'TOKEN_EXPIRED'
+      );
+    }
+  } else if (params.tokenHash) {
+    const { error } = await supabase.auth.verifyOtp({
+      token_hash: params.tokenHash,
+      type: (params.otpType as 'signup' | 'email' | 'magiclink') || 'signup',
+    });
+    if (error) {
+      throw new ApiRequestError(
+        400,
+        error.message || 'This verification link is invalid or has expired.',
+        'TOKEN_EXPIRED'
+      );
+    }
+  } else {
+    // Implicit/hash fragment or existing session
+    const { data, error } = await supabase.auth.getSession();
+    if (error || !data.session) {
+      throw new ApiRequestError(
+        400,
+        'Verification link is invalid or has expired. Please request a new verification email.',
+        'TOKEN_EXPIRED'
+      );
+    }
+  }
+
+  return authApi.syncSupabaseSession();
+}
+
+function verifyOnce(cacheKey: string, runner: () => Promise<AuthActionResponse>): Promise<AuthActionResponse> {
+  const existing = verificationAttemptCache.get(cacheKey);
   if (existing) return existing;
-  const request = authApi.verifyEmail(token);
-  verificationAttemptCache.set(token, request);
+  const request = runner();
+  verificationAttemptCache.set(cacheKey, request);
   return request;
 }
 
@@ -23,27 +69,53 @@ export function VerifyEmailPage() {
   useDocumentTitle('Email Verification');
   const [searchParams] = useSearchParams();
   const { user, setUser } = useAuth();
+
   const token = searchParams.get('token')?.trim() ?? '';
+  const code = searchParams.get('code')?.trim() ?? '';
+  const tokenHash = searchParams.get('token_hash')?.trim() ?? '';
+  const otpType = searchParams.get('type')?.trim() ?? 'signup';
+  const queryError =
+    searchParams.get('error_description')?.trim() || searchParams.get('error')?.trim() || '';
+
+  const hashParams =
+    typeof window !== 'undefined' && window.location.hash
+      ? new URLSearchParams(window.location.hash.replace(/^#/, ''))
+      : new URLSearchParams();
+  const hashError =
+    hashParams.get('error_description')?.trim() || hashParams.get('error')?.trim() || '';
+  const hasHashSession = Boolean(hashParams.get('access_token'));
+
+  const resolvedError = queryError || hashError;
+  const hasSupabaseCallback =
+    isSupabaseConfigured && Boolean(code || tokenHash || hasHashSession);
+  const hasVerificationInput = Boolean(token || hasSupabaseCallback);
 
   const [status, setStatus] = useState<'loading' | 'success' | 'error'>(
-    token ? 'loading' : 'error'
+    resolvedError || !hasVerificationInput ? 'error' : 'loading'
   );
   const [message, setMessage] = useState<string>(
-    token
-      ? 'Verifying your email address...'
-      : 'No verification token was provided in the link.'
+    resolvedError
+      ? resolvedError
+      : hasVerificationInput
+        ? 'Verifying your email address...'
+        : 'No verification token was provided in the link.'
   );
 
   useEffect(() => {
-    if (!token) return;
+    if (resolvedError || !hasVerificationInput) return;
 
     let active = true;
-    verifyTokenOnce(token)
+    const cacheKey = token || code || tokenHash || window.location.hash || 'supabase-session';
+    const runner = hasSupabaseCallback
+      ? () => completeSupabaseEmailVerification({ code, tokenHash, otpType })
+      : () => authApi.verifyEmail(token);
+
+    verifyOnce(cacheKey, runner)
       .then((res) => {
         if (!active) return;
         setUser(res.user);
         setStatus('success');
-        setMessage(res.message);
+        setMessage('Your email address has been verified.');
       })
       .catch((err) => {
         if (!active) return;
@@ -58,7 +130,7 @@ export function VerifyEmailPage() {
     return () => {
       active = false;
     };
-  }, [token, setUser]);
+  }, [resolvedError, hasVerificationInput, hasSupabaseCallback, token, code, tokenHash, otpType, setUser]);
 
   return (
     <Card padding="lg" className="text-center shadow-sm">

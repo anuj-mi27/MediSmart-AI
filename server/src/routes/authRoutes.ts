@@ -12,6 +12,7 @@ import {
 } from '../middleware/rateLimiters.js';
 import { requireCsrfToken } from '../middleware/security.js';
 import {
+  checkRegistrationAvailability,
   loginUser,
   logoutUser,
   registerDoctor,
@@ -31,6 +32,7 @@ import {
   forgotPasswordSchema,
   loginSchema,
   patientRegisterSchema,
+  registerCheckSchema,
   resendVerificationSchema,
   resetPasswordSchema,
   sendPhoneOtpSchema,
@@ -41,6 +43,23 @@ import {
 export const authRouter = Router();
 
 authRouter.use(generalAuthLimiter);
+
+authRouter.post('/register/check', registerRateLimiter, async (req, res, next) => {
+  try {
+    const input = registerCheckSchema.parse(req.body);
+    const result = await checkRegistrationAvailability(input, req);
+    res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+authRouter.post('/supabase/sync', requireAuth, async (req, res) => {
+  res.status(200).json({
+    user: toPublicUserDto(req.authUser!),
+    message: 'Supabase session synchronized.',
+  });
+});
 
 authRouter.post('/register/patient', registerRateLimiter, async (req, res, next) => {
   try {

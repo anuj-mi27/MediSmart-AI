@@ -1,4 +1,5 @@
 import { AccountStatus, DoctorVerificationStatus, NotificationType, Role } from '@prisma/client';
+import type { User as SupabaseUser } from '@supabase/supabase-js';
 import type { Request, Response } from 'express';
 import { env } from '../config/env.js';
 import { prisma } from '../config/prisma.js';
@@ -116,12 +117,186 @@ async function issueEmailVerificationToken(userId: string): Promise<string> {
   return rawToken;
 }
 
+export async function checkRegistrationAvailability(
+  input: {
+    email: string;
+    phone: string;
+    medicalRegistrationNumber?: string;
+  },
+  req: Request
+) {
+  const normalizedEmail = normalizeEmail(input.email);
+  const normalizedPhone = normalizePhone(input.phone);
+  const regNumber = input.medicalRegistrationNumber?.trim().toUpperCase();
+  const ctx = getRequestContext(req);
+
+  const [existingUser, existingLicense] = await Promise.all([
+    prisma.user.findFirst({
+      where: {
+        OR: [{ normalizedEmail }, { normalizedPhone }],
+      },
+      select: { id: true },
+    }),
+    regNumber
+      ? prisma.doctorProfile.findUnique({
+          where: { medicalRegistrationNumber: regNumber },
+          select: { id: true },
+        })
+      : Promise.resolve(null),
+  ]);
+
+  if (existingUser || existingLicense) {
+    await recordAuditLog('REGISTER_AVAILABILITY_CONFLICT', ctx);
+    throw new AppError(
+      409,
+      'Unable to complete registration with the provided details. Please verify your information or sign in.',
+      'REGISTRATION_UNAVAILABLE'
+    );
+  }
+
+  return { available: true };
+}
+
+export async function syncOrResolveSupabaseUser(sbUser: SupabaseUser) {
+  const email = (sbUser.email ?? '').trim();
+  const normalized = email ? normalizeEmail(email) : '';
+  const isEmailConfirmed = Boolean(sbUser.email_confirmed_at);
+
+  let user = await prisma.user.findFirst({
+    where: {
+      OR: [
+        { supabaseUserId: sbUser.id },
+        ...(normalized ? [{ normalizedEmail: normalized }] : []),
+      ],
+    },
+    include: { doctorProfile: true },
+  });
+
+  if (user) {
+    const needsLink = user.supabaseUserId !== sbUser.id;
+    const needsEmailVerify = isEmailConfirmed && !user.emailVerified;
+
+    if (needsLink || needsEmailVerify) {
+      const nextStatus =
+        needsEmailVerify &&
+        user.phoneVerified &&
+        user.accountStatus === AccountStatus.PENDING_VERIFICATION
+          ? AccountStatus.ACTIVE
+          : user.accountStatus;
+
+      user = await prisma.user.update({
+        where: { id: user.id },
+        data: {
+          supabaseUserId: sbUser.id,
+          ...(needsEmailVerify ? { emailVerified: true, accountStatus: nextStatus } : {}),
+        },
+        include: { doctorProfile: true },
+      });
+    }
+
+    return user;
+  }
+
+  if (!email) {
+    return null;
+  }
+
+  // Fallback provisioning from Supabase user_metadata (public signup can never assign ADMIN).
+  const meta = (sbUser.user_metadata ?? {}) as Record<string, unknown>;
+  const fullName =
+    typeof meta.full_name === 'string' && meta.full_name.trim().length >= 2
+      ? meta.full_name.trim()
+      : email.split('@')[0] || 'MediSmart User';
+  const rawPhone =
+    typeof meta.phone === 'string' && meta.phone.trim().length >= 7
+      ? meta.phone.trim()
+      : `+0${sbUser.id.replace(/\D/g, '').slice(0, 10) || '0000000000'}`;
+  const normalizedPhone = normalizePhone(rawPhone);
+  const requestedRole = meta.requested_role === 'DOCTOR' ? Role.DOCTOR : Role.PATIENT;
+
+  const phoneCollision = await prisma.user.findUnique({
+    where: { normalizedPhone },
+    select: { id: true },
+  });
+  const safePhone = phoneCollision
+    ? `+0${sbUser.id.replace(/[^0-9]/g, '').slice(0, 10) || Date.now().toString().slice(-10)}`
+    : normalizedPhone;
+
+  const regNumber =
+    typeof meta.medical_registration_number === 'string'
+      ? meta.medical_registration_number.trim().toUpperCase()
+      : '';
+
+  if (requestedRole === Role.DOCTOR && regNumber) {
+    user = await prisma.user.create({
+      data: {
+        supabaseUserId: sbUser.id,
+        fullName,
+        email,
+        normalizedEmail: normalized,
+        phone: safePhone,
+        normalizedPhone: safePhone,
+        passwordHash: null,
+        role: Role.DOCTOR,
+        emailVerified: isEmailConfirmed,
+        phoneVerified: false,
+        accountStatus: AccountStatus.PENDING_VERIFICATION,
+        termsAcceptedAt: new Date(),
+        doctorProfile: {
+          create: {
+            specialization:
+              typeof meta.specialization === 'string' && meta.specialization.trim()
+                ? meta.specialization.trim()
+                : 'General Practice',
+            qualification:
+              typeof meta.qualification === 'string' && meta.qualification.trim()
+                ? meta.qualification.trim()
+                : 'MD',
+            medicalRegistrationNumber: regNumber,
+            experience:
+              typeof meta.experience === 'number' && Number.isInteger(meta.experience)
+                ? meta.experience
+                : 0,
+            clinicName:
+              typeof meta.clinic_name === 'string' && meta.clinic_name.trim()
+                ? meta.clinic_name.trim()
+                : null,
+            verificationStatus: DoctorVerificationStatus.PENDING,
+          },
+        },
+      },
+      include: { doctorProfile: true },
+    });
+  } else {
+    user = await prisma.user.create({
+      data: {
+        supabaseUserId: sbUser.id,
+        fullName,
+        email,
+        normalizedEmail: normalized,
+        phone: safePhone,
+        normalizedPhone: safePhone,
+        passwordHash: null,
+        role: Role.PATIENT,
+        emailVerified: isEmailConfirmed,
+        phoneVerified: false,
+        accountStatus: AccountStatus.PENDING_VERIFICATION,
+        termsAcceptedAt: new Date(),
+      },
+      include: { doctorProfile: true },
+    });
+  }
+
+  return user;
+}
+
 export async function registerPatient(
   input: {
     fullName: string;
     email: string;
     phone: string;
-    password: string;
+    supabaseUserId?: string;
+    password?: string;
   },
   req: Request,
   res: Response
@@ -132,7 +307,11 @@ export async function registerPatient(
 
   const existing = await prisma.user.findFirst({
     where: {
-      OR: [{ normalizedEmail }, { normalizedPhone }],
+      OR: [
+        { normalizedEmail },
+        { normalizedPhone },
+        ...(input.supabaseUserId ? [{ supabaseUserId: input.supabaseUserId }] : []),
+      ],
     },
     select: { id: true },
   });
@@ -146,10 +325,11 @@ export async function registerPatient(
     );
   }
 
-  const passwordHash = await hashPassword(input.password);
+  const passwordHash = input.password ? await hashPassword(input.password) : null;
 
   const user = await prisma.user.create({
     data: {
+      supabaseUserId: input.supabaseUserId ?? null,
       fullName: input.fullName.trim(),
       email: input.email.trim(),
       normalizedEmail,
@@ -163,6 +343,15 @@ export async function registerPatient(
       termsAcceptedAt: new Date(),
     },
   });
+
+  if (input.supabaseUserId) {
+    await recordAuditLog('USER_REGISTERED_PATIENT_SUPABASE', { ...ctx, userId: user.id });
+    return {
+      user: toPublicUserDto(user),
+      message:
+        'Account created. Please check your email inbox and click the confirmation link to continue.',
+    };
+  }
 
   const rawToken = await issueEmailVerificationToken(user.id);
   try {
@@ -197,7 +386,8 @@ export async function registerDoctor(
     fullName: string;
     email: string;
     phone: string;
-    password: string;
+    supabaseUserId?: string;
+    password?: string;
     specialization: string;
     qualification: string;
     medicalRegistrationNumber: string;
@@ -215,7 +405,11 @@ export async function registerDoctor(
   const [existingUser, existingLicense] = await Promise.all([
     prisma.user.findFirst({
       where: {
-        OR: [{ normalizedEmail }, { normalizedPhone }],
+        OR: [
+          { normalizedEmail },
+          { normalizedPhone },
+          ...(input.supabaseUserId ? [{ supabaseUserId: input.supabaseUserId }] : []),
+        ],
       },
       select: { id: true },
     }),
@@ -234,11 +428,12 @@ export async function registerDoctor(
     );
   }
 
-  const passwordHash = await hashPassword(input.password);
+  const passwordHash = input.password ? await hashPassword(input.password) : null;
 
   const user = await prisma.$transaction(async (tx) => {
     const createdUser = await tx.user.create({
       data: {
+        supabaseUserId: input.supabaseUserId ?? null,
         fullName: input.fullName.trim(),
         email: input.email.trim(),
         normalizedEmail,
@@ -275,6 +470,22 @@ export async function registerDoctor(
 
     return createdUser;
   });
+
+  if (input.supabaseUserId) {
+    await recordAuditLog('USER_REGISTERED_DOCTOR_SUPABASE', { ...ctx, userId: user.id });
+    await notifyAllAdmins({
+      type: NotificationType.VERIFICATION,
+      title: 'New doctor verification pending',
+      message: `${user.fullName} (${input.specialization.trim()}) registered and is awaiting credential verification.`,
+      relatedUserId: user.id,
+    });
+
+    return {
+      user: toPublicUserDto(user),
+      message:
+        'Doctor account created in pending verification state. Please check your email inbox to confirm your email address; clinical privileges remain pending administrator review.',
+    };
+  }
 
   const rawToken = await issueEmailVerificationToken(user.id);
   try {
@@ -324,7 +535,7 @@ export async function loginUser(
     include: { doctorProfile: true },
   });
 
-  if (!user) {
+  if (!user || !user.passwordHash) {
     await verifyDummyPassword(input.password);
     await recordAuditLog('LOGIN_FAILED', ctx, { reason: 'INVALID_CREDENTIALS' });
     throw new AppError(401, 'Invalid email or password.', 'INVALID_CREDENTIALS');
@@ -372,7 +583,9 @@ export async function logoutUser(req: Request, res: Response) {
   const ctx = getRequestContext(req);
 
   if (req.authSession) {
-    await revokeSessionById(req.authSession.id);
+    if (req.authSession.authMethod !== 'bearer') {
+      await revokeSessionById(req.authSession.id);
+    }
     await recordAuditLog('USER_LOGOUT', { ...ctx, userId: req.authUser?.id });
   }
 

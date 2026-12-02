@@ -1,4 +1,4 @@
-import { useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useSearchParams } from 'react-router-dom';
 import { AlertCircle, CheckCircle2, Lock } from 'lucide-react';
 import { PasswordInput } from '../components/auth/PasswordInput';
@@ -8,6 +8,7 @@ import { Card } from '../components/ui/Card';
 import { Input } from '../components/ui/Input';
 import { useAuth } from '../context/AuthContext';
 import { useDocumentTitle } from '../hooks/useDocumentTitle';
+import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { ApiRequestError, authApi } from '../services/authApi';
 
 export function ResetPasswordPage() {
@@ -16,7 +17,10 @@ export function ResetPasswordPage() {
   const { setUser } = useAuth();
 
   const urlToken = searchParams.get('token')?.trim() ?? '';
+  const code = searchParams.get('code')?.trim() ?? '';
+  const tokenHash = searchParams.get('token_hash')?.trim() ?? '';
   const [token, setToken] = useState(urlToken);
+  const [hasSupabaseRecovery, setHasSupabaseRecovery] = useState(false);
   const [password, setPassword] = useState('');
   const [confirmPassword, setConfirmPassword] = useState('');
   const [errors, setErrors] = useState<Record<string, string>>({});
@@ -24,12 +28,56 @@ export function ResetPasswordPage() {
   const [successMessage, setSuccessMessage] = useState<string | null>(null);
   const [isSubmitting, setIsSubmitting] = useState(false);
 
+  useEffect(() => {
+    const sb = supabase;
+    if (!isSupabaseConfigured || !sb) return;
+
+    let active = true;
+    const initRecovery = async () => {
+      if (code) {
+        const { error } = await sb.auth.exchangeCodeForSession(code);
+        if (error && active) {
+          setServerError(error.message || 'Recovery link is invalid or has expired.');
+          return;
+        }
+      } else if (tokenHash) {
+        const { error } = await sb.auth.verifyOtp({
+          token_hash: tokenHash,
+          type: 'recovery',
+        });
+        if (error && active) {
+          setServerError(error.message || 'Recovery link is invalid or has expired.');
+          return;
+        }
+      }
+
+      const { data } = await sb.auth.getSession();
+      if (data.session && active) {
+        setHasSupabaseRecovery(true);
+      }
+    };
+
+    void initRecovery();
+    const { data: listener } = sb.auth.onAuthStateChange((event, session) => {
+      if ((event === 'PASSWORD_RECOVERY' || session) && active) {
+        setHasSupabaseRecovery(true);
+      }
+    });
+
+    return () => {
+      active = false;
+      listener.subscription.unsubscribe();
+    };
+  }, [code, tokenHash]);
+
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setServerError(null);
 
     const nextErrors: Record<string, string> = {};
-    if (token.trim().length < 16) nextErrors.token = 'A valid password reset token is required.';
+    if (!hasSupabaseRecovery && !isSupabaseConfigured && token.trim().length < 16) {
+      nextErrors.token = 'A valid password reset token is required.';
+    }
     if (password.length < 8) nextErrors.password = 'Password must be at least 8 characters long.';
     else if (!/[A-Z]/.test(password) || !/[a-z]/.test(password) || !/[0-9]/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
       nextErrors.password = 'Include uppercase, lowercase, number, and special character.';
@@ -105,7 +153,7 @@ export function ResetPasswordPage() {
             </div>
           )}
 
-          {!urlToken && (
+          {!urlToken && !isSupabaseConfigured && !hasSupabaseRecovery && (
             <Input
               id="reset-token"
               label="Reset Token"

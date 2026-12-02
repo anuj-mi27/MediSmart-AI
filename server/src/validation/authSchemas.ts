@@ -22,7 +22,7 @@ export const phoneSchema = z
     return digits.length >= 7 && digits.length <= 15;
   }, 'Phone number must contain between 7 and 15 digits.');
 
-const baseRegistrationSchema = z.object({
+const baseRegistrationFields = {
   fullName: z
     .string()
     .trim()
@@ -35,23 +35,65 @@ const baseRegistrationSchema = z.object({
     .email('Please provide a valid email address.')
     .max(254, 'Email address is too long.'),
   phone: phoneSchema,
-  password: passwordSchema,
-  confirmPassword: z.string().min(1, 'Please confirm your password.'),
+  supabaseUserId: z.string().uuid('Invalid Supabase user identifier.').optional(),
+  password: passwordSchema.optional(),
+  confirmPassword: z.string().optional(),
   acceptTerms: z.literal(true, {
     errorMap: () => ({ message: 'You must accept the Terms of Service and Privacy Policy.' }),
   }),
+};
+
+function validateAuthCredentials(
+  data: { supabaseUserId?: string; password?: string; confirmPassword?: string },
+  ctx: z.RefinementCtx
+) {
+  if (!data.supabaseUserId) {
+    if (!data.password) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['password'],
+        message: 'Password is required.',
+      });
+    }
+    if (!data.confirmPassword) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['confirmPassword'],
+        message: 'Please confirm your password.',
+      });
+    } else if (data.password && data.password !== data.confirmPassword) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        path: ['confirmPassword'],
+        message: 'Passwords do not match.',
+      });
+    }
+  }
+}
+
+export const registerCheckSchema = z.object({
+  email: z
+    .string()
+    .trim()
+    .email('Please provide a valid email address.')
+    .max(254, 'Email address is too long.'),
+  phone: phoneSchema,
+  medicalRegistrationNumber: z
+    .string()
+    .trim()
+    .min(4, 'Medical registration number must be at least 4 characters.')
+    .max(60, 'Medical registration number is too long.')
+    .regex(MED_REG_REGEX, 'Medical registration number contains invalid characters.')
+    .optional(),
 });
 
-export const patientRegisterSchema = baseRegistrationSchema.refine(
-  (data) => data.password === data.confirmPassword,
-  {
-    path: ['confirmPassword'],
-    message: 'Passwords do not match.',
-  }
-);
+export const patientRegisterSchema = z
+  .object(baseRegistrationFields)
+  .superRefine(validateAuthCredentials);
 
-export const doctorRegisterSchema = baseRegistrationSchema
-  .extend({
+export const doctorRegisterSchema = z
+  .object({
+    ...baseRegistrationFields,
     specialization: z
       .string()
       .trim()
@@ -80,10 +122,7 @@ export const doctorRegisterSchema = baseRegistrationSchema
       .optional()
       .or(z.literal('')),
   })
-  .refine((data) => data.password === data.confirmPassword, {
-    path: ['confirmPassword'],
-    message: 'Passwords do not match.',
-  });
+  .superRefine(validateAuthCredentials);
 
 export const loginSchema = z.object({
   email: z.string().trim().email('Please enter a valid email address.').max(254),

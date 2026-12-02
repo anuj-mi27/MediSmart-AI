@@ -521,4 +521,42 @@ describe('MediSmart AI Phase 2 — Authentication, Verification & RBAC', () => {
     }
     expect(hit429).toBe(true);
   });
+
+  it('supports Supabase Auth user registration without SMTP or duplicate passwordHash and checks availability', async () => {
+    const supabaseUuid = '11111111-2222-4333-8444-555555555555';
+
+    const checkRes = await request(app).post('/api/auth/register/check').send({
+      email: 'supabase.patient@example.com',
+      phone: '+1 (555) 888-9900',
+    });
+    expect(checkRes.status).toBe(200);
+    expect(checkRes.body.available).toBe(true);
+
+    const regRes = await request(app).post('/api/auth/register/patient').send({
+      fullName: 'Supabase Patient',
+      email: 'supabase.patient@example.com',
+      phone: '+1 (555) 888-9900',
+      supabaseUserId: supabaseUuid,
+      acceptTerms: true,
+      role: 'ADMIN', // Privilege escalation must be ignored
+    });
+
+    expect(regRes.status).toBe(201);
+    expect(regRes.body.user.role).toBe('PATIENT');
+    expect(regRes.body.user.emailVerified).toBe(false);
+    expect(regRes.body.user.accountStatus).toBe('PENDING_VERIFICATION');
+
+    const dbUser = await prisma.user.findUnique({
+      where: { supabaseUserId: supabaseUuid },
+    });
+    expect(dbUser).not.toBeNull();
+    expect(dbUser!.passwordHash).toBeNull();
+
+    // Subsequent availability check must report 409 conflict
+    const conflictRes = await request(app).post('/api/auth/register/check').send({
+      email: 'other@example.com',
+      phone: '+1 (555) 888-9900',
+    });
+    expect(conflictRes.status).toBe(409);
+  });
 });
