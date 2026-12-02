@@ -1,0 +1,10 @@
+node_modules/
+dist/
+dist-server/
+.env
+.env.local
+.pgdata/
+.private_storage/
+.private_storage_test/
+*.log
+.DS_Store

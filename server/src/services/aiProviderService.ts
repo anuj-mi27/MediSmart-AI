@@ -1,0 +1,328 @@
+import { env } from '../config/env.js';
+import { AppError } from '../utils/httpError.js';
+
+export type SupportedAIProvider = 'gemini' | 'openai' | 'anthropic';
+
+export interface AIProviderMessage {
+  role: 'user' | 'assistant';
+  content: string;
+}
+
+export interface AIGenerateRequest {
+  systemPrompt: string;
+  messages: AIProviderMessage[];
+  maxOutputTokens?: number;
+  timeoutMs?: number;
+}
+
+export interface AIGenerateResult {
+  content: string;
+  provider: SupportedAIProvider;
+  model: string;
+}
+
+export interface AIProviderStatus {
+  configured: boolean;
+  provider: SupportedAIProvider;
+  model: string;
+}
+
+export function getAIProviderStatus(): AIProviderStatus {
+  const apiKey = env.AI_API_KEY?.trim() || '';
+  return {
+    configured: apiKey.length > 0,
+    provider: env.AI_PROVIDER,
+    model: env.AI_MODEL?.trim() || defaultModelForProvider(env.AI_PROVIDER),
+  };
+}
+
+function defaultModelForProvider(provider: SupportedAIProvider): string {
+  switch (provider) {
+    case 'openai':
+      return 'gpt-4o-mini';
+    case 'anthropic':
+      return 'claude-3-5-haiku-latest';
+    case 'gemini':
+    default:
+      return 'gemini-2.5-flash';
+  }
+}
+
+function mapProviderHttpError(status: number, bodyText: string): AppError {
+  if (status === 429) {
+    return new AppError(
+      429,
+      'The AI service is currently experiencing high demand. Please wait a moment and try again.',
+      'AI_RATE_LIMITED'
+    );
+  }
+  if (status === 401 || status === 403) {
+    return new AppError(
+      503,
+      'AI provider authentication failed. Please verify the server AI_API_KEY configuration.',
+      'AI_PROVIDER_AUTH_ERROR'
+    );
+  }
+  if (status === 400 && /token|length|context/i.test(bodyText)) {
+    return new AppError(
+      400,
+      'This conversation exceeded the model context limit. Please start a new conversation.',
+      'AI_TOKEN_LIMIT_EXCEEDED'
+    );
+  }
+  if (status >= 500) {
+    return new AppError(
+      503,
+      'The external AI service is temporarily unavailable. Please retry shortly.',
+      'AI_PROVIDER_UNAVAILABLE'
+    );
+  }
+  return new AppError(
+    502,
+    'Unable to generate an AI response at this time. Please retry.',
+    'AI_PROVIDER_ERROR'
+  );
+}
+
+function normalizeFetchException(err: unknown): AppError {
+  if (err instanceof AppError) return err;
+  if (
+    err instanceof Error &&
+    (err.name === 'TimeoutError' ||
+      err.name === 'AbortError' ||
+      /aborted|timeout/i.test(err.message))
+  ) {
+    return new AppError(
+      504,
+      'The AI provider request timed out. Please retry your question.',
+      'AI_PROVIDER_TIMEOUT'
+    );
+  }
+  return new AppError(
+    503,
+    'Unable to reach the configured AI service. Please try again later.',
+    'AI_PROVIDER_UNAVAILABLE'
+  );
+}
+
+async function callGeminiProvider(params: {
+  apiKey: string;
+  model: string;
+  baseUrl?: string;
+  request: AIGenerateRequest;
+}): Promise<AIGenerateResult> {
+  const root = (
+    params.baseUrl?.trim() || 'https://generativelanguage.googleapis.com/v1beta'
+  ).replace(/\/+$/, '');
+  const url = `${root}/models/${encodeURIComponent(params.model)}:generateContent`;
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-goog-api-key': params.apiKey,
+    },
+    signal: AbortSignal.timeout(params.request.timeoutMs ?? env.AI_TIMEOUT_MS),
+    body: JSON.stringify({
+      systemInstruction: {
+        parts: [{ text: params.request.systemPrompt }],
+      },
+      contents: params.request.messages.map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        parts: [{ text: m.content }],
+      })),
+      generationConfig: {
+        temperature: 0.35,
+        maxOutputTokens: params.request.maxOutputTokens ?? env.AI_MAX_OUTPUT_TOKENS,
+      },
+    }),
+  });
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => '');
+    throw mapProviderHttpError(response.status, text);
+  }
+
+  const data = (await response.json().catch(() => null)) as {
+    candidates?: Array<{
+      finishReason?: string;
+      content?: { parts?: Array<{ text?: string }> };
+    }>;
+  } | null;
+
+  const first = data?.candidates?.[0];
+  const text = first?.content?.parts
+    ?.map((p) => p.text ?? '')
+    .join('')
+    .trim();
+
+  if (!text) {
+    if (first?.finishReason === 'SAFETY') {
+      throw new AppError(
+        400,
+        'The AI model declined to answer this prompt for safety reasons. Please rephrase or consult a licensed physician.',
+        'AI_SAFETY_BLOCKED'
+      );
+    }
+    throw new AppError(
+      502,
+      'The AI provider returned an empty or invalid response.',
+      'AI_INVALID_RESPONSE'
+    );
+  }
+
+  return { content: text, provider: 'gemini', model: params.model };
+}
+
+async function callOpenAIProvider(params: {
+  apiKey: string;
+  model: string;
+  baseUrl?: string;
+  request: AIGenerateRequest;
+}): Promise<AIGenerateResult> {
+  const root = (
+    params.baseUrl?.trim() || 'https://api.openai.com/v1'
+  ).replace(/\/+$/, '');
+  const url = `${root}/chat/completions`;
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${params.apiKey}`,
+    },
+    signal: AbortSignal.timeout(params.request.timeoutMs ?? env.AI_TIMEOUT_MS),
+    body: JSON.stringify({
+      model: params.model,
+      temperature: 0.35,
+      max_tokens: params.request.maxOutputTokens ?? env.AI_MAX_OUTPUT_TOKENS,
+      messages: [
+        { role: 'system', content: params.request.systemPrompt },
+        ...params.request.messages.map((m) => ({
+          role: m.role,
+          content: m.content,
+        })),
+      ],
+    }),
+  });
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => '');
+    throw mapProviderHttpError(response.status, text);
+  }
+
+  const data = (await response.json().catch(() => null)) as {
+    choices?: Array<{ message?: { content?: string | null } }>;
+  } | null;
+
+  const text = data?.choices?.[0]?.message?.content?.trim();
+  if (!text) {
+    throw new AppError(
+      502,
+      'The AI provider returned an empty or invalid response.',
+      'AI_INVALID_RESPONSE'
+    );
+  }
+
+  return { content: text, provider: 'openai', model: params.model };
+}
+
+async function callAnthropicProvider(params: {
+  apiKey: string;
+  model: string;
+  baseUrl?: string;
+  request: AIGenerateRequest;
+}): Promise<AIGenerateResult> {
+  const root = (
+    params.baseUrl?.trim() || 'https://api.anthropic.com/v1'
+  ).replace(/\/+$/, '');
+  const url = `${root}/messages`;
+
+  const response = await fetch(url, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      'x-api-key': params.apiKey,
+      'anthropic-version': '2023-06-01',
+    },
+    signal: AbortSignal.timeout(params.request.timeoutMs ?? env.AI_TIMEOUT_MS),
+    body: JSON.stringify({
+      model: params.model,
+      system: params.request.systemPrompt,
+      max_tokens: params.request.maxOutputTokens ?? env.AI_MAX_OUTPUT_TOKENS,
+      temperature: 0.35,
+      messages: params.request.messages.map((m) => ({
+        role: m.role,
+        content: m.content,
+      })),
+    }),
+  });
+
+  if (!response.ok) {
+    const text = await response.text().catch(() => '');
+    throw mapProviderHttpError(response.status, text);
+  }
+
+  const data = (await response.json().catch(() => null)) as {
+    content?: Array<{ type?: string; text?: string }>;
+  } | null;
+
+  const text = data?.content
+    ?.filter((b) => b.type === 'text')
+    .map((b) => b.text ?? '')
+    .join('')
+    .trim();
+
+  if (!text) {
+    throw new AppError(
+      502,
+      'The AI provider returned an empty or invalid response.',
+      'AI_INVALID_RESPONSE'
+    );
+  }
+
+  return { content: text, provider: 'anthropic', model: params.model };
+}
+
+export async function generateHealthAssistantCompletion(
+  request: AIGenerateRequest
+): Promise<AIGenerateResult> {
+  const apiKey = env.AI_API_KEY?.trim() || '';
+  const provider = env.AI_PROVIDER;
+  const model = env.AI_MODEL?.trim() || defaultModelForProvider(provider);
+
+  if (!apiKey) {
+    throw new AppError(
+      503,
+      'The AI Health Assistant provider is not configured on the server. Set AI_PROVIDER, AI_MODEL, and AI_API_KEY in backend environment variables.',
+      'AI_PROVIDER_NOT_CONFIGURED'
+    );
+  }
+
+  try {
+    if (provider === 'openai') {
+      return await callOpenAIProvider({
+        apiKey,
+        model,
+        baseUrl: env.AI_BASE_URL,
+        request,
+      });
+    }
+    if (provider === 'anthropic') {
+      return await callAnthropicProvider({
+        apiKey,
+        model,
+        baseUrl: env.AI_BASE_URL,
+        request,
+      });
+    }
+    return await callGeminiProvider({
+      apiKey,
+      model,
+      baseUrl: env.AI_BASE_URL,
+      request,
+    });
+  } catch (err) {
+    throw normalizeFetchException(err);
+  }
+}
