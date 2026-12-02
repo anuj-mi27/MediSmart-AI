@@ -342,12 +342,26 @@ export const authApi = {
     };
   },
 
-  sendPhoneOtp(phone?: string): Promise<{ message: string; devMockProvider?: boolean }> {
-    return apiFetch<{ message: string; devMockProvider?: boolean }>('/api/auth/send-phone-otp', {
-      method: 'POST',
-      includeCsrf: true,
-      body: phone ? { phone } : {},
-    });
+  sendPhoneOtp(phone?: string): Promise<{ message: string; cooldownSeconds?: number; devMockProvider?: boolean }> {
+    return apiFetch<{ message: string; cooldownSeconds?: number; devMockProvider?: boolean }>(
+      '/api/auth/send-phone-otp',
+      {
+        method: 'POST',
+        includeCsrf: true,
+        body: phone ? { phone } : {},
+      }
+    );
+  },
+
+  resendPhoneOtp(phone?: string): Promise<{ message: string; cooldownSeconds?: number; devMockProvider?: boolean }> {
+    return apiFetch<{ message: string; cooldownSeconds?: number; devMockProvider?: boolean }>(
+      '/api/auth/resend-phone-otp',
+      {
+        method: 'POST',
+        includeCsrf: true,
+        body: phone ? { phone } : {},
+      }
+    );
   },
 
   async verifyPhoneOtp(otp: string): Promise<AuthActionResponse> {

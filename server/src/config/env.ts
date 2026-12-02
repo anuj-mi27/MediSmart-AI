@@ -37,10 +37,10 @@ const envSchema = z.object({
   SMTP_PASS: z.string().optional().default(''),
   EMAIL_FROM: z.string().default('MediSmart AI <no-reply@medismart-ai.example>'),
 
-  SMS_PROVIDER: z.enum(['dev-mock', 'twilio']).default('dev-mock'),
-  TWILIO_ACCOUNT_SID: z.string().optional().default(''),
-  TWILIO_AUTH_TOKEN: z.string().optional().default(''),
-  TWILIO_FROM_NUMBER: z.string().optional().default(''),
+  SMS_PROVIDER: z.enum(['dev-mock', 'fast2sms']).default('dev-mock'),
+  FAST2SMS_API_KEY: z.string().optional().default(''),
+  FAST2SMS_OTP_ID: z.string().optional().default(''),
+  FAST2SMS_TIMEOUT_MS: z.coerce.number().int().min(1000).max(30000).default(10000),
 
   // AI Health Assistant Provider Configuration (Backend-only secrets)
   AI_PROVIDER: z.enum(['gemini', 'openai', 'anthropic']).default('gemini'),

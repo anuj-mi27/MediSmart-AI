@@ -127,9 +127,11 @@ export function VerifyPhonePage() {
 
     setSendingOtp(true);
     try {
-      const res = await authApi.sendPhoneOtp(targetPhone);
+      const res = otpSent
+        ? await authApi.resendPhoneOtp(targetPhone)
+        : await authApi.sendPhoneOtp(targetPhone);
       setOtpSent(true);
-      setCooldownSeconds(OTP_COOLDOWN_SECONDS);
+      setCooldownSeconds(res.cooldownSeconds ?? OTP_COOLDOWN_SECONDS);
       setDevMockActive(Boolean(res.devMockProvider));
       setStatusMessage(res.message);
     } catch (err) {
@@ -233,7 +235,7 @@ export function VerifyPhonePage() {
           id="otp-phone"
           label="Phone Number"
           type="tel"
-          placeholder="+1 555 234 5678"
+          placeholder="+91 98765 43210"
           value={phone || user.phone}
           onChange={(e) => setPhone(e.target.value)}
           disabled={sendingOtp || verifyingOtp}

@@ -18,6 +18,7 @@ import {
   registerDoctor,
   registerPatient,
   requestPasswordReset,
+  resendPhoneOtpForUser,
   resendVerificationEmail,
   resetPasswordWithToken,
   sendPhoneOtpForUser,
@@ -146,6 +147,25 @@ authRouter.post(
     try {
       const input = sendPhoneOtpSchema.parse(req.body ?? {});
       const result = await sendPhoneOtpForUser(
+        { userId: req.authUser!.id, phone: input.phone },
+        req
+      );
+      res.status(200).json(result);
+    } catch (err) {
+      next(err);
+    }
+  }
+);
+
+authRouter.post(
+  '/resend-phone-otp',
+  requireAuth,
+  requireCsrfToken,
+  sendOtpRateLimiter,
+  async (req, res, next) => {
+    try {
+      const input = sendPhoneOtpSchema.parse(req.body ?? {});
+      const result = await resendPhoneOtpForUser(
         { userId: req.authUser!.id, phone: input.phone },
         req
       );

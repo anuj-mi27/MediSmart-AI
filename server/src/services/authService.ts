@@ -25,7 +25,7 @@ import {
   revokeSessionById,
   rotateSessionIfNeeded,
 } from './sessionService.js';
-import { sendSmsOtp } from './smsService.js';
+import { getSmsProvider, resendSmsOtp, sendSmsOtp, verifySmsOtp } from './smsService.js';
 
 export interface PublicUserDto {
   id: string;
@@ -713,9 +713,10 @@ export async function resendVerificationEmail(email: string, req: Request) {
   };
 }
 
-export async function sendPhoneOtpForUser(
+async function issuePhoneOtpForUser(
   params: { userId: string; phone?: string },
-  req: Request
+  req: Request,
+  mode: 'send' | 'resend'
 ) {
   const ctx = getRequestContext(req);
   const user = await prisma.user.findUnique({
@@ -768,11 +769,12 @@ export async function sendPhoneOtpForUser(
     }
   }
 
-  const otp = generateNumericOtp(6);
-  const otpHash = hashOtp(user.id, otp);
+  const provider = getSmsProvider();
+  const otp = provider.name === 'dev-mock' ? generateNumericOtp(6) : undefined;
+  const otpHash = hashOtp(user.id, otp ?? 'fast2sms-managed');
   const expiresAt = new Date(Date.now() + env.PHONE_OTP_TTL_MINUTES * 60 * 1000);
 
-  await prisma.$transaction(async (tx) => {
+  const createdRecord = await prisma.$transaction(async (tx) => {
     await tx.phoneVerification.updateMany({
       where: {
         userId: user.id,
@@ -782,7 +784,7 @@ export async function sendPhoneOtpForUser(
       data: { invalidatedAt: new Date() },
     });
 
-    await tx.phoneVerification.create({
+    return tx.phoneVerification.create({
       data: {
         userId: user.id,
         phone: targetPhone,
@@ -792,13 +794,19 @@ export async function sendPhoneOtpForUser(
     });
   });
 
-  const delivery = await sendSmsOtp({
-    normalizedPhone: targetPhone,
-    otp,
-  });
+  let delivery;
+  try {
+    delivery =
+      mode === 'resend'
+        ? await resendSmsOtp({ normalizedPhone: targetPhone, otp })
+        : await sendSmsOtp({ normalizedPhone: targetPhone, otp });
+  } catch (err) {
+    await prisma.phoneVerification.delete({ where: { id: createdRecord.id } }).catch(() => undefined);
+    throw err;
+  }
 
   await recordAuditLog(
-    'PHONE_OTP_SENT',
+    mode === 'resend' ? 'PHONE_OTP_RESENT' : 'PHONE_OTP_SENT',
     { ...ctx, userId: user.id },
     { provider: delivery.provider }
   );
@@ -808,6 +816,20 @@ export async function sendPhoneOtpForUser(
     cooldownSeconds: 60,
     devMockProvider: delivery.provider === 'dev-mock' && env.NODE_ENV !== 'production',
   };
+}
+
+export async function sendPhoneOtpForUser(
+  params: { userId: string; phone?: string },
+  req: Request
+) {
+  return issuePhoneOtpForUser(params, req, 'send');
+}
+
+export async function resendPhoneOtpForUser(
+  params: { userId: string; phone?: string },
+  req: Request
+) {
+  return issuePhoneOtpForUser(params, req, 'resend');
 }
 
 export async function verifyPhoneOtpForUser(
@@ -867,10 +889,26 @@ export async function verifyPhoneOtpForUser(
     );
   }
 
-  const candidateHash = hashOtp(user.id, params.otp.trim());
-  const isMatch = safeEqualHex(candidateHash, record.otpHash);
+  const verification = await verifySmsOtp({
+    normalizedPhone: record.phone,
+    otp: params.otp.trim(),
+    verifyLocalOtp: () => safeEqualHex(hashOtp(user.id, params.otp.trim()), record.otpHash),
+  });
 
-  if (!isMatch) {
+  if (!verification.verified) {
+    if (verification.reason === 'OTP_EXPIRED') {
+      await prisma.phoneVerification.update({
+        where: { id: record.id },
+        data: { invalidatedAt: new Date() },
+      });
+      await recordAuditLog('PHONE_OTP_EXPIRED', { ...ctx, userId: user.id });
+      throw new AppError(
+        400,
+        verification.message || 'Verification code has expired. Please request a new OTP.',
+        'OTP_EXPIRED'
+      );
+    }
+
     const nextAttempts = record.attemptCount + 1;
     const exhausted = nextAttempts >= env.PHONE_OTP_MAX_ATTEMPTS;
 
