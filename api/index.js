@@ -1,5 +1,21 @@
+import { URL } from 'node:url';
+
 let cachedApp = null;
 let bootstrapError = null;
+
+function restoreExpressApiUrl(rawUrl) {
+  const parsed = new URL(rawUrl || '/', 'http://localhost');
+  if (parsed.pathname === '/api/index' || parsed.pathname === '/api') {
+    const subPath = parsed.searchParams.get('__vercel_path') || '';
+    parsed.searchParams.delete('__vercel_path');
+    const cleanSub = subPath.replace(/^\/+/, '');
+    const qs = parsed.searchParams.toString();
+    return cleanSub
+      ? `/api/${cleanSub}${qs ? `?${qs}` : ''}`
+      : `/api${qs ? `?${qs}` : ''}`;
+  }
+  return rawUrl;
+}
 
 export default async function handler(req, res) {
   if (!cachedApp && !bootstrapError) {
@@ -30,7 +46,8 @@ export default async function handler(req, res) {
     return;
   }
 
-  // Express checks req._body when upstream serverless wrappers pre-read request streams
+  req.url = restoreExpressApiUrl(req.url);
+
   if (req.readableEnded && req.body !== undefined && req._body === undefined) {
     req._body = true;
   }

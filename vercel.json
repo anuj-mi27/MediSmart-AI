@@ -3,11 +3,19 @@
   "buildCommand": "npx prisma generate && npm run build",
   "outputDirectory": "dist",
   "functions": {
-    "api/[...all].js": {
+    "api/index.js": {
       "includeFiles": "{dist-server/**,prisma/schema.prisma,node_modules/.prisma/**}"
     }
   },
   "rewrites": [
+    {
+      "source": "/api",
+      "destination": "/api/index"
+    },
+    {
+      "source": "/api/:path*",
+      "destination": "/api/index?__vercel_path=:path*"
+    },
     {
       "source": "/((?!api/).*)",
       "destination": "/index.html"
