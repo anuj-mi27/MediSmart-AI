@@ -3,30 +3,28 @@ import fs from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { env } from '../config/env.js';
+import { getSupabaseAdminClient } from '../config/supabase.js';
 import { AppError } from '../utils/httpError.js';
 
 /**
- * Private Storage Architecture (Phase 7)
+ * Private Storage Architecture (Phase 7 + Phase 9)
  * ---------------------------------------------------------------------------
- * In local development and automated tests, medical documents are stored inside
- * a private directory completely outside Vite/Express public folders using random
- * UUID storage identifiers (`rec_<uuid>.bin`). Original filenames are never
- * used as storage paths and files are never exposed via static middleware.
- *
- * Production Replacement Path:
- * Implement this `PrivateStorageProvider` contract backed by a private cloud
- * object bucket (e.g., AWS S3 / Google Cloud Storage / Azure Blob Storage)
- * with server-side KMS encryption and Block Public Access enabled. Keep all
- * document delivery proxied through authenticated `/download` endpoints or
- * short-lived server-authorized streams after RBAC + ownership/consent checks.
+ * - When `SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY` are configured (production),
+ *   medical files are stored in a private Supabase Storage bucket using random UUID
+ *   object keys (`rep_<uuid>.bin` / `rec_<uuid>.bin`). Public URLs are never exposed.
+ * - In local development and automated tests, files are stored in a private directory
+ *   outside Vite/Express public folders.
  */
 export interface PrivateStorageProvider {
-  saveFile(buffer: Buffer): Promise<{ storageKey: string }>;
-  readFile(storageKey: string): Promise<Buffer>;
-  deleteFile(storageKey: string): Promise<void>;
+  saveFile(
+    buffer: Buffer,
+    options?: { prefix?: 'rec' | 'rep'; contentType?: string }
+  ): Promise<{ storageKey: string; provider: 'supabase' | 'local' }>;
+  readFile(storageKey: string, providerHint?: string): Promise<Buffer>;
+  deleteFile(storageKey: string, providerHint?: string): Promise<void>;
 }
 
-const STORAGE_KEY_REGEX = /^rec_[a-f0-9-]{36}\.bin$/;
+const STORAGE_KEY_REGEX = /^(rec|rep)_[a-f0-9-]{36}\.bin$/;
 
 function getStorageRoot(): string {
   if (process.env.PRIVATE_STORAGE_DIR?.trim()) {
@@ -52,13 +50,17 @@ function resolveSafeStoragePath(storageKey: string): string {
 }
 
 class LocalPrivateStorageProvider implements PrivateStorageProvider {
-  async saveFile(buffer: Buffer): Promise<{ storageKey: string }> {
+  async saveFile(
+    buffer: Buffer,
+    options?: { prefix?: 'rec' | 'rep'; contentType?: string }
+  ): Promise<{ storageKey: string; provider: 'supabase' | 'local' }> {
     const root = getStorageRoot();
     await fs.mkdir(root, { recursive: true, mode: 0o700 });
-    const storageKey = `rec_${crypto.randomUUID()}.bin`;
+    const prefix = options?.prefix ?? 'rec';
+    const storageKey = `${prefix}_${crypto.randomUUID()}.bin`;
     const filePath = resolveSafeStoragePath(storageKey);
     await fs.writeFile(filePath, buffer, { mode: 0o600, flag: 'wx' });
-    return { storageKey };
+    return { storageKey, provider: 'local' };
   }
 
   async readFile(storageKey: string): Promise<Buffer> {
@@ -89,7 +91,85 @@ class LocalPrivateStorageProvider implements PrivateStorageProvider {
   }
 }
 
-export const privateStorage: PrivateStorageProvider = new LocalPrivateStorageProvider();
+class SupabasePrivateStorageProvider implements PrivateStorageProvider {
+  private readonly localFallback = new LocalPrivateStorageProvider();
+
+  private getBucketName(): string {
+    return env.SUPABASE_STORAGE_BUCKET.trim() || 'medical-reports';
+  }
+
+  async saveFile(
+    buffer: Buffer,
+    options?: { prefix?: 'rec' | 'rep'; contentType?: string }
+  ): Promise<{ storageKey: string; provider: 'supabase' | 'local' }> {
+    const admin = env.NODE_ENV === 'test' ? null : getSupabaseAdminClient();
+    if (!admin) {
+      return this.localFallback.saveFile(buffer, options);
+    }
+
+    const prefix = options?.prefix ?? 'rep';
+    const storageKey = `${prefix}_${crypto.randomUUID()}.bin`;
+    if (!STORAGE_KEY_REGEX.test(storageKey)) {
+      throw new AppError(400, 'Invalid private storage key.', 'INVALID_STORAGE_KEY');
+    }
+
+    const bucket = this.getBucketName();
+    const { error } = await admin.storage.from(bucket).upload(storageKey, buffer, {
+      contentType: options?.contentType || 'application/octet-stream',
+      upsert: false,
+    });
+
+    if (error) {
+      throw new AppError(
+        503,
+        'Unable to store medical report securely in private storage.',
+        'STORAGE_UPLOAD_FAILED'
+      );
+    }
+
+    return { storageKey, provider: 'supabase' };
+  }
+
+  async readFile(storageKey: string, providerHint?: string): Promise<Buffer> {
+    if (!STORAGE_KEY_REGEX.test(storageKey)) {
+      throw new AppError(400, 'Invalid private storage key.', 'INVALID_STORAGE_KEY');
+    }
+
+    const admin = env.NODE_ENV === 'test' ? null : getSupabaseAdminClient();
+    if (!admin || providerHint === 'local') {
+      return this.localFallback.readFile(storageKey);
+    }
+
+    const bucket = this.getBucketName();
+    const { data, error } = await admin.storage.from(bucket).download(storageKey);
+    if (error || !data) {
+      throw new AppError(
+        404,
+        'Document content could not be found in private storage.',
+        'RECORD_FILE_MISSING'
+      );
+    }
+
+    const arrayBuffer = await data.arrayBuffer();
+    return Buffer.from(arrayBuffer);
+  }
+
+  async deleteFile(storageKey: string, providerHint?: string): Promise<void> {
+    if (!STORAGE_KEY_REGEX.test(storageKey)) {
+      throw new AppError(400, 'Invalid private storage key.', 'INVALID_STORAGE_KEY');
+    }
+
+    const admin = env.NODE_ENV === 'test' ? null : getSupabaseAdminClient();
+    if (!admin || providerHint === 'local') {
+      return this.localFallback.deleteFile(storageKey);
+    }
+
+    const bucket = this.getBucketName();
+    await admin.storage.from(bucket).remove([storageKey]).catch(() => undefined);
+  }
+}
+
+export const privateStorage: PrivateStorageProvider = new SupabasePrivateStorageProvider();
 
 export async function clearTestPrivateStorage(): Promise<void> {
   if (env.NODE_ENV !== 'test') return;

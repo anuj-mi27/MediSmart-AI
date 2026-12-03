@@ -17,6 +17,7 @@ import { doctorDiscoveryRouter } from './routes/doctorDiscoveryRoutes.js';
 import { doctorRouter } from './routes/doctorRoutes.js';
 import { patientRouter } from './routes/patientRoutes.js';
 import { protectedRouter } from './routes/protectedRoutes.js';
+import { doctorReportRouter, patientReportRouter } from './routes/reportRoutes.js';
 
 export function createApp() {
   const app = express();
@@ -79,7 +80,9 @@ export function createApp() {
   app.use('/api/doctors', doctorDiscoveryRouter);
   app.use('/api/appointments', appointmentRouter);
   app.use('/api/patient', patientRouter);
+  app.use('/api/doctor/reports', doctorReportRouter);
   app.use('/api/doctor', doctorRouter);
+  app.use('/api/reports', patientReportRouter);
   app.use('/api/admin', adminRouter);
   app.use('/api/protected', protectedRouter);
 

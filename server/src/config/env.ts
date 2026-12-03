@@ -42,11 +42,12 @@ const envSchema = z.object({
   AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(20000),
   AI_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(100).max(4096).default(800),
 
-  // Supabase Auth Configuration
+  // Supabase Auth & Private Storage Configuration
   SUPABASE_URL: z.string().optional().default(''),
   SUPABASE_ANON_KEY: z.string().optional().default(''),
   SUPABASE_PUBLISHABLE_KEY: z.string().optional().default(''),
   SUPABASE_SERVICE_ROLE_KEY: z.string().optional().default(''),
+  SUPABASE_STORAGE_BUCKET: z.string().optional().default('medical-reports'),
 });
 
 const parsed = envSchema.safeParse(process.env);

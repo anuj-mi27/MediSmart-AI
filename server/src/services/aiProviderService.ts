@@ -6,6 +6,10 @@ export type SupportedAIProvider = 'gemini' | 'openai' | 'anthropic';
 export interface AIProviderMessage {
   role: 'user' | 'assistant';
   content: string;
+  inlineData?: {
+    mimeType: string;
+    dataBase64: string;
+  };
 }
 
 export interface AIGenerateRequest {
@@ -13,6 +17,8 @@ export interface AIGenerateRequest {
   messages: AIProviderMessage[];
   maxOutputTokens?: number;
   timeoutMs?: number;
+  temperature?: number;
+  responseMimeType?: 'application/json' | 'text/plain';
 }
 
 export interface AIGenerateResult {
@@ -129,11 +135,19 @@ async function callGeminiProvider(params: {
       },
       contents: params.request.messages.map((m) => ({
         role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: m.content }],
+        parts: [
+          { text: m.content },
+          ...(m.inlineData
+            ? [{ inlineData: { mimeType: m.inlineData.mimeType, data: m.inlineData.dataBase64 } }]
+            : []),
+        ],
       })),
       generationConfig: {
-        temperature: 0.35,
+        temperature: params.request.temperature ?? 0.35,
         maxOutputTokens: params.request.maxOutputTokens ?? env.AI_MAX_OUTPUT_TOKENS,
+        ...(params.request.responseMimeType
+          ? { responseMimeType: params.request.responseMimeType }
+          : {}),
       },
     }),
   });
@@ -284,9 +298,21 @@ async function callAnthropicProvider(params: {
   return { content: text, provider: 'anthropic', model: params.model };
 }
 
+let testAIProviderOverride: ((request: AIGenerateRequest) => Promise<AIGenerateResult>) | null = null;
+
+export function setAIProviderOverrideForTests(
+  fn: ((request: AIGenerateRequest) => Promise<AIGenerateResult>) | null
+): void {
+  testAIProviderOverride = fn;
+}
+
 export async function generateHealthAssistantCompletion(
   request: AIGenerateRequest
 ): Promise<AIGenerateResult> {
+  if (testAIProviderOverride && env.NODE_ENV === 'test') {
+    return testAIProviderOverride(request);
+  }
+
   const apiKey = env.AI_API_KEY?.trim() || '';
   const provider = env.AI_PROVIDER;
   const model = env.AI_MODEL?.trim() || defaultModelForProvider(provider);

@@ -115,6 +115,9 @@ model User {
   doctorConsultations   ConsultationNote[]    @relation("DoctorConsultations")
   patientConsultations  ConsultationNote[]    @relation("PatientConsultations")
   aiConversations       AIConversation[]
+  medicalReports        MedicalReport[]          @relation("PatientMedicalReports")
+  patientReportPermissions ReportAccessPermission[] @relation("PatientReportPermissions")
+  doctorReportPermissions  ReportAccessPermission[] @relation("DoctorReportPermissions")
 
   @@index([role])
   @@index([accountStatus])
@@ -526,4 +529,137 @@ model AIMessage {
   conversation AIConversation @relation(fields: [conversationId], references: [id], onDelete: Cascade)
 
   @@index([conversationId, createdAt])
+}
+
+enum ReportCategory {
+  CBC
+  LIPID_PROFILE
+  THYROID_PROFILE
+  BLOOD_GLUCOSE
+  HBA1C
+  LFT
+  KFT
+  VITAMIN_B12
+  VITAMIN_D
+  GENERAL
+}
+
+enum ReportProcessingStatus {
+  PENDING
+  PROCESSING
+  NEEDS_CONFIRMATION
+  COMPLETED
+  FAILED
+}
+
+enum ReportResultStatus {
+  NORMAL
+  HIGH
+  LOW
+  BORDERLINE
+  UNKNOWN
+}
+
+enum ExtractionMethod {
+  PDF_TEXT
+  OCR
+  AI_VISION
+  MANUAL
+}
+
+enum ExtractionConfidence {
+  HIGH
+  MEDIUM
+  LOW
+}
+
+model MedicalReport {
+  id                      String                 @id @default(cuid())
+  patientId               String
+  title                   String
+  reportType              ReportCategory         @default(GENERAL)
+  storageProvider         String                 @default("local")
+  storageKey              String                 @unique
+  originalFilename        String
+  mimeType                String
+  fileSize                Int
+  sha256Hash              String
+  extractionMethod        ExtractionMethod       @default(PDF_TEXT)
+  extractionConfidence    ExtractionConfidence   @default(MEDIUM)
+  needsManualConfirmation Boolean                @default(false)
+  extractedText           String?
+  processingStatus        ReportProcessingStatus @default(PENDING)
+  errorMessage            String?
+  deletedAt               DateTime?
+  createdAt               DateTime               @default(now())
+  updatedAt               DateTime               @updatedAt
+
+  patient     User                     @relation("PatientMedicalReports", fields: [patientId], references: [id], onDelete: Cascade)
+  results     MedicalReportResult[]
+  analysis    ReportAnalysis?
+  permissions ReportAccessPermission[]
+
+  @@index([patientId, deletedAt, createdAt])
+  @@index([processingStatus])
+}
+
+model MedicalReportResult {
+  id                 String             @id @default(cuid())
+  reportId           String
+  testName           String
+  measuredValue      String
+  numericValue       Float?
+  unit               String             @default("")
+  referenceRange     String             @default("")
+  refMin             Float?
+  refMax             Float?
+  status             ReportResultStatus @default(UNKNOWN)
+  whatItMeasures     String             @default("")
+  englishExplanation String             @default("")
+  hindiExplanation   String             @default("")
+  doctorQuestions    String[]           @default([])
+  createdAt          DateTime           @default(now())
+  updatedAt          DateTime           @updatedAt
+
+  report MedicalReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+
+  @@index([reportId])
+}
+
+model ReportAnalysis {
+  id                    String   @id @default(cuid())
+  reportId              String   @unique
+  provider              String
+  model                 String
+  overallSummaryEnglish String
+  overallSummaryHindi   String
+  normalCount           Int      @default(0)
+  abnormalCount         Int      @default(0)
+  questionsForDoctor    String[] @default([])
+  disclaimer            String
+  createdAt             DateTime @default(now())
+  updatedAt             DateTime @updatedAt
+
+  report MedicalReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+}
+
+model ReportAccessPermission {
+  id        String    @id @default(cuid())
+  reportId  String
+  patientId String
+  doctorId  String
+  isActive  Boolean   @default(true)
+  grantedAt DateTime  @default(now())
+  revokedAt DateTime?
+  notes     String?
+  createdAt DateTime  @default(now())
+  updatedAt DateTime  @updatedAt
+
+  report  MedicalReport @relation(fields: [reportId], references: [id], onDelete: Cascade)
+  patient User          @relation("PatientReportPermissions", fields: [patientId], references: [id], onDelete: Cascade)
+  doctor  User          @relation("DoctorReportPermissions", fields: [doctorId], references: [id], onDelete: Cascade)
+
+  @@unique([reportId, doctorId])
+  @@index([doctorId, isActive])
+  @@index([patientId, isActive])
 }

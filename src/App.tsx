@@ -28,6 +28,7 @@ import { DoctorDashboardPage } from './pages/doctor/DoctorDashboardPage';
 import { DoctorNotificationsPage } from './pages/doctor/DoctorNotificationsPage';
 import { DoctorPatientsPage } from './pages/doctor/DoctorPatientsPage';
 import { DoctorProfilePage } from './pages/doctor/DoctorProfilePage';
+import { DoctorReportsPage } from './pages/doctor/DoctorReportsPage';
 import { DoctorSettingsPage } from './pages/doctor/DoctorSettingsPage';
 import { DoctorVerificationPage } from './pages/doctor/DoctorVerificationPage';
 import { ErrorPage } from './pages/ErrorPage';
@@ -121,6 +122,7 @@ export default function App() {
               <Route path="appointments" element={<DoctorAppointmentsPage />} />
               <Route path="availability" element={<DoctorAvailabilityPage />} />
               <Route path="patients" element={<DoctorPatientsPage />} />
+              <Route path="reports" element={<DoctorReportsPage />} />
               <Route path="consultations" element={<DoctorConsultationsPage />} />
               <Route path="profile" element={<DoctorProfilePage />} />
               <Route path="verification" element={<DoctorVerificationPage />} />
