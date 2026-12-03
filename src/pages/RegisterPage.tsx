@@ -46,6 +46,7 @@ export function RegisterPage({ defaultRole }: { defaultRole?: RegistrationRole }
   const [role, setRole] = useState<RegistrationRole>(resolvedRole);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [serverError, setServerError] = useState<string | null>(null);
+  const [pendingEmailRetry, setPendingEmailRetry] = useState(false);
   const [errors, setErrors] = useState<Record<string, string>>({});
 
   // Shared fields
@@ -120,6 +121,7 @@ export function RegisterPage({ defaultRole }: { defaultRole?: RegistrationRole }
   const handleSubmit = async (e: FormEvent) => {
     e.preventDefault();
     setServerError(null);
+    setPendingEmailRetry(false);
 
     const nextErrors = validateFields();
     setErrors(nextErrors);
@@ -176,6 +178,9 @@ export function RegisterPage({ defaultRole }: { defaultRole?: RegistrationRole }
     } catch (err) {
       if (err instanceof ApiRequestError) {
         setServerError(err.message);
+        if (err.code === 'EMAIL_PENDING_VERIFICATION') {
+          setPendingEmailRetry(true);
+        }
         if (err.details) {
           const mapped: Record<string, string> = {};
           for (const [key, messages] of Object.entries(err.details)) {
@@ -282,7 +287,18 @@ export function RegisterPage({ defaultRole }: { defaultRole?: RegistrationRole }
           className="mt-5 flex items-start gap-2.5 rounded-lg border border-rose-200 bg-rose-50/70 p-3.5 text-sm text-rose-800"
         >
           <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
-          <span>{serverError}</span>
+          <div className="space-y-1">
+            <p>{serverError}</p>
+            {pendingEmailRetry && (
+              <Link
+                to="/verify-pending"
+                state={{ pendingEmail: email.trim() }}
+                className="inline-block text-xs font-semibold text-teal-700 underline underline-offset-2 hover:text-teal-800"
+              >
+                Resend verification email
+              </Link>
+            )}
+          </div>
         </div>
       )}
 

@@ -158,11 +158,13 @@ export async function checkRegistrationAvailability(
   const regNumber = input.medicalRegistrationNumber?.trim().toUpperCase();
   const ctx = getRequestContext(req);
 
-  const [existingUser, existingLicense] = await Promise.all([
-    prisma.user.findFirst({
-      where: {
-        OR: [{ normalizedEmail }, { normalizedPhone }],
-      },
+  const [existingByEmail, existingByPhone, existingLicense] = await Promise.all([
+    prisma.user.findUnique({
+      where: { normalizedEmail },
+      select: { id: true, emailVerified: true, accountStatus: true },
+    }),
+    prisma.user.findUnique({
+      where: { normalizedPhone },
       select: { id: true },
     }),
     regNumber
@@ -173,7 +175,16 @@ export async function checkRegistrationAvailability(
       : Promise.resolve(null),
   ]);
 
-  if (existingUser || existingLicense) {
+  if (existingByEmail && !existingByEmail.emailVerified && existingByEmail.accountStatus === AccountStatus.PENDING_VERIFICATION) {
+    await recordAuditLog('REGISTER_AVAILABILITY_PENDING_EMAIL', ctx, { userId: existingByEmail.id });
+    throw new AppError(
+      409,
+      'An account with this email is already registered and awaiting email verification. Please check your inbox or resend the verification email.',
+      'EMAIL_PENDING_VERIFICATION'
+    );
+  }
+
+  if (existingByEmail || existingByPhone || existingLicense) {
     await recordAuditLog('REGISTER_AVAILABILITY_CONFLICT', ctx);
     throw new AppError(
       409,

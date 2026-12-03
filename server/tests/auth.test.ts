@@ -530,5 +530,42 @@ describe('MediSmart AI Phase 2 — Authentication, Verification & RBAC', () => {
     expect(regA.body.user.phone).toBe('+917240906639');
     expect(regA.body.user.phoneVerified).toBe(false);
     expect(regA.body.user.patientCode).toMatch(/^PT-\d{4}-[A-Z2-9]{6}$/);
+
+    // Duplicate unverified email returns EMAIL_PENDING_VERIFICATION so user can resend verification
+    const pendingEmailCheck = await request(app).post('/api/auth/register/check').send({
+      email: 'aarav.sharma@example.com',
+      phone: '+919999000111',
+    });
+    expect(pendingEmailCheck.status).toBe(409);
+    expect(pendingEmailCheck.body.error.code).toBe('EMAIL_PENDING_VERIFICATION');
+
+    // Duplicate phone with a different email returns generic REGISTRATION_UNAVAILABLE
+    const phoneConflict = await request(app).post('/api/auth/register/check').send({
+      email: 'brand.new.user@example.com',
+      phone: '07240906639',
+    });
+    expect(phoneConflict.status).toBe(409);
+    expect(phoneConflict.body.error.code).toBe('REGISTRATION_UNAVAILABLE');
+  });
+
+  it('supports Supabase Auth doctor registration with DR-YYYY-XXXXXX and PENDING verification', async () => {
+    const doctorUuid = '22222222-3333-4444-8555-666666666666';
+    const docRes = await request(app).post('/api/auth/register/doctor').send({
+      fullName: 'Dr. Kavita Rao',
+      email: 'kavita.rao@example.com',
+      phone: '+91 98111 22334',
+      supabaseUserId: doctorUuid,
+      specialization: 'Cardiology',
+      qualification: 'MD, DM Cardiology',
+      medicalRegistrationNumber: 'MCI-445566',
+      experience: 10,
+      clinicName: 'HeartCare Clinic',
+      acceptTerms: true,
+    });
+
+    expect(docRes.status).toBe(201);
+    expect(docRes.body.user.role).toBe('DOCTOR');
+    expect(docRes.body.user.doctorProfile.doctorCode).toMatch(/^DR-\d{4}-[A-Z2-9]{6}$/);
+    expect(docRes.body.user.doctorProfile.verificationStatus).toBe('PENDING');
   });
 });

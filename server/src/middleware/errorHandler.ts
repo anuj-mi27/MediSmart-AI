@@ -6,7 +6,29 @@ import { AppError } from '../utils/httpError.js';
 
 const DB_UNAVAILABLE_CODES = new Set(['P1001', 'P1002', 'P1008', 'P1013', 'P1017', 'P2021']);
 
-export function errorHandler(err: unknown, _req: Request, res: Response, _next: NextFunction) {
+function sanitizeErrorMessage(raw: string): string {
+  return raw
+    .split('\n')[0]
+    .replace(/postgresql:\/\/[^\s]+/gi, '[REDACTED_DB_URI]')
+    .replace(/Bearer\s+[A-Za-z0-9._-]+/gi, 'Bearer [REDACTED]')
+    .replace(/[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}/g, '[REDACTED_EMAIL]')
+    .slice(0, 300);
+}
+
+function logSafeServerError(tag: string, req: Request, err: unknown, extra?: Record<string, unknown>) {
+  if (env.NODE_ENV === 'test') return;
+  const message = err instanceof Error ? sanitizeErrorMessage(err.message) : 'Unknown error';
+  const name = err instanceof Error ? err.name : typeof err;
+  console.error(tag, {
+    method: req.method,
+    path: req.path,
+    name,
+    message,
+    ...extra,
+  });
+}
+
+export function errorHandler(err: unknown, req: Request, res: Response, _next: NextFunction) {
   if (err instanceof ZodError) {
     const fieldErrors: Record<string, string[]> = {};
     for (const issue of err.issues) {
@@ -36,14 +58,26 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     return;
   }
 
+  if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2002') {
+    logSafeServerError('[db-unique-conflict]', req, err, { prismaCode: err.code });
+    res.status(409).json({
+      error: {
+        code: 'DUPLICATE_RECORD',
+        message:
+          'Unable to complete registration with the provided details. Please verify your information or sign in.',
+      },
+    });
+    return;
+  }
+
   if (
     err instanceof Prisma.PrismaClientInitializationError ||
     (err instanceof Prisma.PrismaClientKnownRequestError &&
       DB_UNAVAILABLE_CODES.has(err.code))
   ) {
-    if (env.NODE_ENV !== 'test') {
-      console.error('[db-error]', err.message.split('\n')[0]);
-    }
+    logSafeServerError('[db-unavailable]', req, err, {
+      prismaCode: err instanceof Prisma.PrismaClientKnownRequestError ? err.code : undefined,
+    });
     res.status(503).json({
       error: {
         code: 'DATABASE_UNAVAILABLE',
@@ -54,9 +88,7 @@ export function errorHandler(err: unknown, _req: Request, res: Response, _next: 
     return;
   }
 
-  if (env.NODE_ENV !== 'test') {
-    console.error('[server-error]', err instanceof Error ? err.message : 'Unknown error');
-  }
+  logSafeServerError('[server-error]', req, err);
 
   res.status(500).json({
     error: {
