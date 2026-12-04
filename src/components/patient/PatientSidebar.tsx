@@ -1,4 +1,5 @@
 import {
+  Bell,
   BellRing,
   CalendarCheck,
   ChevronLeft,
@@ -35,6 +36,7 @@ const PATIENT_NAV_ITEMS = [
   { label: 'Medical Records', to: '/patient/records', icon: FolderHeart },
   { label: 'Report Explainer', to: '/patient/report-explainer', icon: FileSearch },
   { label: 'Reminders', to: '/patient/reminders', icon: BellRing },
+  { label: 'Notifications', to: '/patient/notifications', icon: Bell },
   { label: 'My Profile', to: '/patient/profile', icon: User },
   { label: 'Settings', to: '/patient/settings', icon: Settings },
 ];

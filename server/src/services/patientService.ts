@@ -5,6 +5,10 @@ import { hashPassword, verifyPassword } from '../utils/crypto.js';
 import { AppError } from '../utils/httpError.js';
 import { recordAuditLog } from './auditService.js';
 import { serializeAppointmentDetail } from './bookingService.js';
+import {
+  dispatchDueAppointmentReminders,
+  dispatchDueMedicationReminders,
+} from './notificationService.js';
 import { rotateSessionIfNeeded } from './sessionService.js';
 
 function getRequestContext(req: Request) {
@@ -219,6 +223,11 @@ export async function getPatientRecords(userId: string) {
 export async function getPatientReminders(userId: string) {
   const reminders = await prisma.patientReminder.findMany({
     where: { userId },
+    include: {
+      _count: {
+        select: { history: true },
+      },
+    },
     orderBy: [{ scheduledDate: 'asc' }, { scheduledTime: 'asc' }],
   });
 
@@ -228,6 +237,15 @@ export async function getPatientReminders(userId: string) {
     notes: rem.notes,
     scheduledDate: rem.scheduledDate,
     scheduledTime: rem.scheduledTime,
+    isMedication: rem.isMedication,
+    medicineName: rem.medicineName,
+    dosage: rem.dosage,
+    frequency: rem.frequency,
+    startDate: rem.startDate,
+    endDate: rem.endDate,
+    timezone: rem.timezone,
+    lastTriggeredAt: rem.lastTriggeredAt?.toISOString() ?? null,
+    historyCount: rem._count.history,
     status: rem.status,
     createdAt: rem.createdAt.toISOString(),
   }));
@@ -235,9 +253,22 @@ export async function getPatientReminders(userId: string) {
 
 export async function createPatientReminder(
   userId: string,
-  input: { title: string; notes?: string; scheduledDate: string; scheduledTime: string },
+  input: {
+    title: string;
+    notes?: string;
+    scheduledDate: string;
+    scheduledTime: string;
+    isMedication?: boolean;
+    medicineName?: string;
+    dosage?: string;
+    frequency?: string;
+    startDate?: string;
+    endDate?: string;
+    timezone?: string;
+  },
   req: Request
 ) {
+  const isMedication = Boolean(input.isMedication || input.medicineName?.trim());
   const created = await prisma.patientReminder.create({
     data: {
       userId,
@@ -245,6 +276,13 @@ export async function createPatientReminder(
       notes: input.notes?.trim() || null,
       scheduledDate: input.scheduledDate,
       scheduledTime: input.scheduledTime,
+      isMedication,
+      medicineName: input.medicineName?.trim() || (isMedication ? input.title.trim() : null),
+      dosage: input.dosage?.trim() || null,
+      frequency: input.frequency || (isMedication ? 'DAILY' : 'ONCE'),
+      startDate: input.startDate?.trim() || input.scheduledDate,
+      endDate: input.endDate?.trim() || null,
+      timezone: input.timezone?.trim() || 'UTC',
       status: ReminderStatus.ACTIVE,
     },
   });
@@ -257,6 +295,15 @@ export async function createPatientReminder(
     notes: created.notes,
     scheduledDate: created.scheduledDate,
     scheduledTime: created.scheduledTime,
+    isMedication: created.isMedication,
+    medicineName: created.medicineName,
+    dosage: created.dosage,
+    frequency: created.frequency,
+    startDate: created.startDate,
+    endDate: created.endDate,
+    timezone: created.timezone,
+    lastTriggeredAt: created.lastTriggeredAt?.toISOString() ?? null,
+    historyCount: 0,
     status: created.status,
     createdAt: created.createdAt.toISOString(),
   };
@@ -271,6 +318,13 @@ export async function updatePatientReminder(
     scheduledDate?: string;
     scheduledTime?: string;
     status?: ReminderStatus;
+    isMedication?: boolean;
+    medicineName?: string | null;
+    dosage?: string | null;
+    frequency?: string;
+    startDate?: string | null;
+    endDate?: string | null;
+    timezone?: string;
   },
   req: Request
 ) {
@@ -290,6 +344,24 @@ export async function updatePatientReminder(
       ...(input.scheduledDate !== undefined ? { scheduledDate: input.scheduledDate } : {}),
       ...(input.scheduledTime !== undefined ? { scheduledTime: input.scheduledTime } : {}),
       ...(input.status !== undefined ? { status: input.status } : {}),
+      ...(input.isMedication !== undefined ? { isMedication: input.isMedication } : {}),
+      ...(input.medicineName !== undefined
+        ? { medicineName: input.medicineName ? input.medicineName.trim() : null }
+        : {}),
+      ...(input.dosage !== undefined ? { dosage: input.dosage ? input.dosage.trim() : null } : {}),
+      ...(input.frequency !== undefined ? { frequency: input.frequency } : {}),
+      ...(input.startDate !== undefined
+        ? { startDate: input.startDate ? input.startDate.trim() : null }
+        : {}),
+      ...(input.endDate !== undefined
+        ? { endDate: input.endDate ? input.endDate.trim() : null }
+        : {}),
+      ...(input.timezone !== undefined ? { timezone: input.timezone.trim() || 'UTC' } : {}),
+    },
+    include: {
+      _count: {
+        select: { history: true },
+      },
     },
   });
 
@@ -301,6 +373,15 @@ export async function updatePatientReminder(
     notes: updated.notes,
     scheduledDate: updated.scheduledDate,
     scheduledTime: updated.scheduledTime,
+    isMedication: updated.isMedication,
+    medicineName: updated.medicineName,
+    dosage: updated.dosage,
+    frequency: updated.frequency,
+    startDate: updated.startDate,
+    endDate: updated.endDate,
+    timezone: updated.timezone,
+    lastTriggeredAt: updated.lastTriggeredAt?.toISOString() ?? null,
+    historyCount: updated._count.history,
     status: updated.status,
     createdAt: updated.createdAt.toISOString(),
   };
@@ -329,10 +410,15 @@ export async function getPatientNotifications(userId: string) {
     await ensureInitialAccountNotification(userId, user.emailVerified, user.phoneVerified);
   }
 
+  await Promise.allSettled([
+    dispatchDueAppointmentReminders({ userId }),
+    dispatchDueMedicationReminders({ userId }),
+  ]);
+
   const notifications = await prisma.patientNotification.findMany({
     where: { userId },
     orderBy: { createdAt: 'desc' },
-    take: 30,
+    take: 50,
   });
 
   return notifications.map((n) => ({
@@ -340,6 +426,8 @@ export async function getPatientNotifications(userId: string) {
     type: n.type,
     title: n.title,
     message: n.message,
+    actionUrl: n.actionUrl,
+    metadata: n.metadata,
     isRead: n.isRead,
     createdAt: n.createdAt.toISOString(),
   }));

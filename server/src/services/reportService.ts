@@ -1,6 +1,7 @@
 import {
   AccountStatus,
   DoctorVerificationStatus,
+  NotificationType,
   ReportCategory,
   ReportProcessingStatus,
   ReportResultStatus,
@@ -11,6 +12,10 @@ import { prisma } from '../config/prisma.js';
 import { validateUploadedMedicalFile } from '../utils/fileValidation.js';
 import { AppError } from '../utils/httpError.js';
 import { recordAuditLog } from './auditService.js';
+import {
+  createDoctorNotification,
+  createPatientNotification,
+} from './notificationService.js';
 import {
   REPORT_DISCLAIMER,
   analyzeConfirmedResults,
@@ -247,6 +252,19 @@ export async function uploadAndAnalyzePatientReport(
       { ...ctx, userId: params.patientId },
       { reportId: report.id, status: nextStatus }
     );
+
+    await createPatientNotification({
+      userId: params.patientId,
+      type: NotificationType.REPORT,
+      title: analyzed.needsManualConfirmation
+        ? 'Medical Report Needs Confirmation'
+        : 'Medical Report Analysis Ready',
+      message: analyzed.needsManualConfirmation
+        ? `"${report.title}" was processed, but some values need your manual confirmation.`
+        : `AI explanation for "${report.title}" is now ready in English and Hindi.`,
+      actionUrl: '/patient/report-explainer',
+      metadata: { reportId: report.id, status: nextStatus },
+    });
 
     return serializeReport(report);
   } catch (err) {
@@ -552,6 +570,16 @@ export async function grantReportDoctorPermission(
   });
 
   await recordAuditLog('REPORT_PERMISSION_GRANTED', { ...ctx, userId: patientId }, { reportId, doctorId });
+
+  await createDoctorNotification({
+    userId: doctorId,
+    type: NotificationType.REPORT,
+    title: 'New Patient Medical Report Shared',
+    message: `A patient granted you permission to review "${report.title}".`,
+    actionUrl: '/doctor/reports',
+    metadata: { reportId, patientId },
+  });
+
   return {
     id: permission.id,
     doctorId: permission.doctorId,

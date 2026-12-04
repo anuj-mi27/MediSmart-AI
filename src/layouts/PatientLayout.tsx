@@ -10,6 +10,7 @@ export interface PatientLayoutOutletContext {
   refreshNotifications: () => Promise<void>;
   handleMarkNotificationRead: (id: string) => Promise<void>;
   handleMarkAllNotificationsRead: () => Promise<void>;
+  handleDeleteNotification: (id: string) => Promise<void>;
 }
 
 const ROUTE_TITLES: Record<string, string> = {
@@ -20,6 +21,7 @@ const ROUTE_TITLES: Record<string, string> = {
   '/patient/records': 'Medical Records',
   '/patient/report-explainer': 'Report Explainer',
   '/patient/reminders': 'Health Reminders',
+  '/patient/notifications': 'Notifications',
   '/patient/profile': 'My Profile',
   '/patient/settings': 'Account Settings',
 };
@@ -47,6 +49,12 @@ export function PatientLayout() {
 
   useEffect(() => {
     void refreshNotifications();
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshNotifications();
+      }
+    }, 60_000);
+    return () => window.clearInterval(intervalId);
   }, [refreshNotifications]);
 
   useEffect(() => {
@@ -63,6 +71,11 @@ export function PatientLayout() {
   const handleMarkAllNotificationsRead = useCallback(async () => {
     await patientApi.markAllNotificationsRead();
     setNotifications((prev) => prev.map((item) => ({ ...item, isRead: true })));
+  }, []);
+
+  const handleDeleteNotification = useCallback(async (id: string) => {
+    await patientApi.deleteNotification(id);
+    setNotifications((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
   const handleLogout = async () => {
@@ -95,6 +108,7 @@ export function PatientLayout() {
           notifications={notifications}
           onMarkNotificationRead={handleMarkNotificationRead}
           onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+          onDeleteNotification={handleDeleteNotification}
           onOpenMobileMenu={() => setMobileOpen(true)}
           onLogout={handleLogout}
         />
@@ -108,6 +122,7 @@ export function PatientLayout() {
                   refreshNotifications,
                   handleMarkNotificationRead,
                   handleMarkAllNotificationsRead,
+                  handleDeleteNotification,
                 } satisfies PatientLayoutOutletContext
               }
             />

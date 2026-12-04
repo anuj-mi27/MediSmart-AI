@@ -6,6 +6,7 @@ import { AppError } from '../utils/httpError.js';
 import { notifyAllAdmins } from './adminService.js';
 import { recordAuditLog } from './auditService.js';
 import { serializeAppointmentDetail } from './bookingService.js';
+import { dispatchDueAppointmentReminders } from './notificationService.js';
 import { rotateSessionIfNeeded } from './sessionService.js';
 
 function getRequestContext(req: Request) {
@@ -354,10 +355,12 @@ export async function getDoctorNotifications(userId: string) {
     await ensureInitialDoctorNotification(userId, profile.verificationStatus);
   }
 
+  await Promise.allSettled([dispatchDueAppointmentReminders({ userId })]);
+
   const notifications = await prisma.doctorNotification.findMany({
     where: { userId },
     orderBy: { createdAt: 'desc' },
-    take: 30,
+    take: 50,
   });
 
   return notifications.map((n) => ({
@@ -365,6 +368,8 @@ export async function getDoctorNotifications(userId: string) {
     type: n.type,
     title: n.title,
     message: n.message,
+    actionUrl: n.actionUrl,
+    metadata: n.metadata,
     isRead: n.isRead,
     createdAt: n.createdAt.toISOString(),
   }));

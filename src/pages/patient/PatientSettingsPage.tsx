@@ -39,6 +39,11 @@ export function PatientSettingsPage() {
   // Notification preferences
   const [emailPrefs, setEmailPrefs] = useState(true);
   const [apptPrefs, setApptPrefs] = useState(true);
+  const [medPrefs, setMedPrefs] = useState(true);
+  const [reportPrefs, setReportPrefs] = useState(true);
+  const [accountPrefs, setAccountPrefs] = useState(true);
+  const [inAppPrefs, setInAppPrefs] = useState(true);
+  const [leadMinutes, setLeadMinutes] = useState(60);
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [prefsFeedback, setPrefsFeedback] = useState<string | null>(null);
 
@@ -69,13 +74,19 @@ export function PatientSettingsPage() {
     setIsLoading(true);
     setLoadError(null);
     try {
-      const [profileRes, sessionsRes] = await Promise.all([
+      const [profileRes, sessionsRes, notifPrefsRes] = await Promise.all([
         patientApi.getProfile(),
         patientApi.getSessions(),
+        patientApi.getNotificationPreferences(),
       ]);
       setProfile(profileRes.profile);
-      setEmailPrefs(profileRes.profile.emailNotificationsEnabled);
-      setApptPrefs(profileRes.profile.appointmentNotificationsEnabled);
+      setEmailPrefs(notifPrefsRes.preferences.emailNotifications);
+      setApptPrefs(notifPrefsRes.preferences.appointmentNotifications);
+      setMedPrefs(notifPrefsRes.preferences.medicationReminders);
+      setReportPrefs(notifPrefsRes.preferences.reportNotifications);
+      setAccountPrefs(notifPrefsRes.preferences.accountNotifications);
+      setInAppPrefs(notifPrefsRes.preferences.inAppNotifications);
+      setLeadMinutes(notifPrefsRes.preferences.reminderLeadMinutes);
       setSessions(sessionsRes.sessions);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to load account settings.');
@@ -92,10 +103,23 @@ export function PatientSettingsPage() {
     setSavingPrefs(true);
     setPrefsFeedback(null);
     try {
-      const res = await patientApi.updateProfile({
-        emailNotificationsEnabled: emailPrefs,
-        appointmentNotificationsEnabled: apptPrefs,
-      });
+      const detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      const [res] = await Promise.all([
+        patientApi.updateProfile({
+          emailNotificationsEnabled: emailPrefs,
+          appointmentNotificationsEnabled: apptPrefs,
+        }),
+        patientApi.updateNotificationPreferences({
+          emailNotifications: emailPrefs,
+          appointmentNotifications: apptPrefs,
+          medicationReminders: medPrefs,
+          reportNotifications: reportPrefs,
+          accountNotifications: accountPrefs,
+          inAppNotifications: inAppPrefs,
+          reminderLeadMinutes: leadMinutes,
+          timezone: detectedTz,
+        }),
+      ]);
       setProfile(res.profile);
       setPrefsFeedback('Notification preferences updated.');
     } catch (err) {
@@ -373,6 +397,71 @@ export function PatientSettingsPage() {
               className="mt-1 h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
             />
           </label>
+
+          <label className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 p-4 cursor-pointer">
+            <div>
+              <p className="text-sm font-semibold text-slate-900">Medication Reminders</p>
+              <p className="text-xs text-slate-500">
+                Receive scheduled alerts for your active medication reminders.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={medPrefs}
+              onChange={(e) => setMedPrefs(e.target.checked)}
+              className="mt-1 h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+            />
+          </label>
+
+          <label className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 p-4 cursor-pointer">
+            <div>
+              <p className="text-sm font-semibold text-slate-900">Medical Report Updates</p>
+              <p className="text-xs text-slate-500">
+                Get notified when AI report analysis completes or needs confirmation.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={reportPrefs}
+              onChange={(e) => setReportPrefs(e.target.checked)}
+              className="mt-1 h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+            />
+          </label>
+
+          <label className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 p-4 cursor-pointer">
+            <div>
+              <p className="text-sm font-semibold text-slate-900">In-App Notification Center</p>
+              <p className="text-xs text-slate-500">
+                Show real-time alerts in the dashboard bell and notification center.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={inAppPrefs}
+              onChange={(e) => setInAppPrefs(e.target.checked)}
+              className="mt-1 h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+            />
+          </label>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-200 p-4">
+            <div>
+              <p className="text-sm font-semibold text-slate-900">Appointment Reminder Lead Time</p>
+              <p className="text-xs text-slate-500">
+                How early before an upcoming consultation we should alert you.
+              </p>
+            </div>
+            <select
+              value={leadMinutes}
+              onChange={(e) => setLeadMinutes(Number(e.target.value))}
+              aria-label="Appointment reminder lead time"
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-teal-600 focus:outline-none"
+            >
+              <option value={15}>15 minutes before</option>
+              <option value={30}>30 minutes before</option>
+              <option value={60}>1 hour before</option>
+              <option value={1440}>24 hours before</option>
+            </select>
+          </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <span className="text-xs font-medium text-emerald-700">{prefsFeedback}</span>

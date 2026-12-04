@@ -10,8 +10,9 @@ import { cn } from '../../utils/cn';
 
 const CATEGORY_FILTERS: Array<{ label: string; value: NotificationType | 'ALL' }> = [
   { label: 'All', value: 'ALL' },
-  { label: 'Verification', value: 'VERIFICATION' },
   { label: 'Appointment', value: 'APPOINTMENT' },
+  { label: 'Reports', value: 'REPORT' },
+  { label: 'Verification', value: 'VERIFICATION' },
   { label: 'Account', value: 'ACCOUNT' },
   { label: 'General', value: 'GENERAL' },
 ];
@@ -23,6 +24,7 @@ export function DoctorNotificationsPage() {
     refreshDoctorShell,
     handleMarkNotificationRead,
     handleMarkAllNotificationsRead,
+    handleDeleteNotification,
   } = useOutletContext<DoctorLayoutOutletContext>();
 
   const [filter, setFilter] = useState<NotificationType | 'ALL'>('ALL');
@@ -86,6 +88,7 @@ export function DoctorNotificationsPage() {
           notifications={filtered}
           onMarkRead={handleMarkNotificationRead}
           onMarkAllRead={handleMarkAllNotificationsRead}
+          onDelete={handleDeleteNotification}
         />
       )}
     </div>

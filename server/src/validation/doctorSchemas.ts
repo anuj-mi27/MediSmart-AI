@@ -108,6 +108,19 @@ export const updateDoctorSettingsSchema = z
   })
   .strict();
 
+export const updateDoctorNotificationPreferencesSchema = z
+  .object({
+    appointmentNotifications: z.boolean().optional(),
+    medicationReminders: z.boolean().optional(),
+    reportNotifications: z.boolean().optional(),
+    accountNotifications: z.boolean().optional(),
+    inAppNotifications: z.boolean().optional(),
+    emailNotifications: z.boolean().optional(),
+    reminderLeadMinutes: z.coerce.number().int().min(5).max(1440).optional(),
+    timezone: z.string().trim().min(1).max(64).optional(),
+  })
+  .strict();
+
 export const doctorChangePasswordSchema = z
   .object({
     currentPassword: z.string().min(1, 'Current password is required.').max(128),

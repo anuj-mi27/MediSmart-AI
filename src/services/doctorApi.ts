@@ -114,6 +114,7 @@ export interface DoctorNotificationItem {
   type: NotificationType;
   title: string;
   message: string;
+  actionUrl?: string | null;
   isRead: boolean;
   createdAt: string;
 }
@@ -258,6 +259,57 @@ export const doctorApi = {
       method: 'PUT',
       includeCsrf: true,
       body: { markAll: true },
+    });
+  },
+
+  deleteNotification(id: string): Promise<{ message: string }> {
+    return doctorFetch(`/api/doctor/notifications/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      includeCsrf: true,
+    });
+  },
+
+  getNotificationPreferences(): Promise<{
+    preferences: {
+      appointmentNotifications: boolean;
+      medicationReminders: boolean;
+      reportNotifications: boolean;
+      accountNotifications: boolean;
+      inAppNotifications: boolean;
+      emailNotifications: boolean;
+      reminderLeadMinutes: number;
+      timezone: string;
+    };
+  }> {
+    return doctorFetch('/api/doctor/notifications/preferences');
+  },
+
+  updateNotificationPreferences(payload: {
+    appointmentNotifications?: boolean;
+    medicationReminders?: boolean;
+    reportNotifications?: boolean;
+    accountNotifications?: boolean;
+    inAppNotifications?: boolean;
+    emailNotifications?: boolean;
+    reminderLeadMinutes?: number;
+    timezone?: string;
+  }): Promise<{
+    preferences: {
+      appointmentNotifications: boolean;
+      medicationReminders: boolean;
+      reportNotifications: boolean;
+      accountNotifications: boolean;
+      inAppNotifications: boolean;
+      emailNotifications: boolean;
+      reminderLeadMinutes: number;
+      timezone: string;
+    };
+    message: string;
+  }> {
+    return doctorFetch('/api/doctor/notifications/preferences', {
+      method: 'PUT',
+      includeCsrf: true,
+      body: payload,
     });
   },
 

@@ -33,6 +33,9 @@ export function DoctorSettingsPage() {
 
   const [emailPrefs, setEmailPrefs] = useState(true);
   const [apptPrefs, setApptPrefs] = useState(true);
+  const [reportPrefs, setReportPrefs] = useState(true);
+  const [inAppPrefs, setInAppPrefs] = useState(true);
+  const [leadMinutes, setLeadMinutes] = useState(60);
   const [savingPrefs, setSavingPrefs] = useState(false);
   const [prefsFeedback, setPrefsFeedback] = useState<string | null>(null);
 
@@ -60,10 +63,16 @@ export function DoctorSettingsPage() {
     setIsLoading(true);
     setLoadError(null);
     try {
-      const res = await doctorApi.getSettings();
+      const [res, notifPrefsRes] = await Promise.all([
+        doctorApi.getSettings(),
+        doctorApi.getNotificationPreferences(),
+      ]);
       setSettings(res.settings);
-      setEmailPrefs(res.settings.preferences.emailNotificationsEnabled);
-      setApptPrefs(res.settings.preferences.appointmentNotificationsEnabled);
+      setEmailPrefs(notifPrefsRes.preferences.emailNotifications);
+      setApptPrefs(notifPrefsRes.preferences.appointmentNotifications);
+      setReportPrefs(notifPrefsRes.preferences.reportNotifications);
+      setInAppPrefs(notifPrefsRes.preferences.inAppNotifications);
+      setLeadMinutes(notifPrefsRes.preferences.reminderLeadMinutes);
     } catch (err) {
       setLoadError(err instanceof Error ? err.message : 'Unable to load doctor settings.');
     } finally {
@@ -79,10 +88,21 @@ export function DoctorSettingsPage() {
     setSavingPrefs(true);
     setPrefsFeedback(null);
     try {
-      const res = await doctorApi.updateSettings({
-        emailNotificationsEnabled: emailPrefs,
-        appointmentNotificationsEnabled: apptPrefs,
-      });
+      const detectedTz = Intl.DateTimeFormat().resolvedOptions().timeZone || 'UTC';
+      const [res] = await Promise.all([
+        doctorApi.updateSettings({
+          emailNotificationsEnabled: emailPrefs,
+          appointmentNotificationsEnabled: apptPrefs,
+        }),
+        doctorApi.updateNotificationPreferences({
+          emailNotifications: emailPrefs,
+          appointmentNotifications: apptPrefs,
+          reportNotifications: reportPrefs,
+          inAppNotifications: inAppPrefs,
+          reminderLeadMinutes: leadMinutes,
+          timezone: detectedTz,
+        }),
+      ]);
       setPrefsFeedback(res.message);
     } catch (err) {
       setPrefsFeedback(
@@ -349,7 +369,7 @@ export function DoctorSettingsPage() {
             <div>
               <p className="text-sm font-semibold text-slate-900">Appointment Notifications</p>
               <p className="text-xs text-slate-500">
-                Receive upcoming consultation reminders once Phase 6 scheduling is live.
+                Receive new consultation requests, cancellations, reschedules, and upcoming alerts.
               </p>
             </div>
             <input
@@ -359,6 +379,56 @@ export function DoctorSettingsPage() {
               className="mt-1 h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
             />
           </label>
+
+          <label className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 p-4 cursor-pointer">
+            <div>
+              <p className="text-sm font-semibold text-slate-900">Shared Patient Report Alerts</p>
+              <p className="text-xs text-slate-500">
+                Get notified when a patient grants you permission to view a medical report.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={reportPrefs}
+              onChange={(e) => setReportPrefs(e.target.checked)}
+              className="mt-1 h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+            />
+          </label>
+
+          <label className="flex items-start justify-between gap-4 rounded-lg border border-slate-200 p-4 cursor-pointer">
+            <div>
+              <p className="text-sm font-semibold text-slate-900">In-App Notification Center</p>
+              <p className="text-xs text-slate-500">
+                Display real-time alerts in the doctor portal header bell and notification center.
+              </p>
+            </div>
+            <input
+              type="checkbox"
+              checked={inAppPrefs}
+              onChange={(e) => setInAppPrefs(e.target.checked)}
+              className="mt-1 h-4 w-4 rounded border-slate-300 text-teal-600 focus:ring-teal-500"
+            />
+          </label>
+
+          <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-slate-200 p-4">
+            <div>
+              <p className="text-sm font-semibold text-slate-900">Consultation Reminder Lead Time</p>
+              <p className="text-xs text-slate-500">
+                How early before an upcoming consultation we should notify you.
+              </p>
+            </div>
+            <select
+              value={leadMinutes}
+              onChange={(e) => setLeadMinutes(Number(e.target.value))}
+              aria-label="Consultation reminder lead time"
+              className="rounded-lg border border-slate-200 bg-white px-3 py-1.5 text-xs font-medium text-slate-800 focus:border-teal-600 focus:outline-none"
+            >
+              <option value={15}>15 minutes before</option>
+              <option value={30}>30 minutes before</option>
+              <option value={60}>1 hour before</option>
+              <option value={1440}>24 hours before</option>
+            </select>
+          </div>
 
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
             <span className="text-xs font-medium text-emerald-700">{prefsFeedback}</span>

@@ -12,6 +12,7 @@ export interface DoctorLayoutOutletContext {
   refreshDoctorShell: () => Promise<void>;
   handleMarkNotificationRead: (id: string) => Promise<void>;
   handleMarkAllNotificationsRead: () => Promise<void>;
+  handleDeleteNotification: (id: string) => Promise<void>;
 }
 
 const ROUTE_TITLES: Record<string, string> = {
@@ -56,6 +57,12 @@ export function DoctorLayout() {
 
   useEffect(() => {
     void refreshDoctorShell();
+    const intervalId = window.setInterval(() => {
+      if (document.visibilityState === 'visible') {
+        void refreshDoctorShell();
+      }
+    }, 60_000);
+    return () => window.clearInterval(intervalId);
   }, [refreshDoctorShell]);
 
   useEffect(() => {
@@ -72,6 +79,11 @@ export function DoctorLayout() {
   const handleMarkAllNotificationsRead = useCallback(async () => {
     await doctorApi.markAllNotificationsRead();
     setNotifications((prev) => prev.map((item) => ({ ...item, isRead: true })));
+  }, []);
+
+  const handleDeleteNotification = useCallback(async (id: string) => {
+    await doctorApi.deleteNotification(id);
+    setNotifications((prev) => prev.filter((item) => item.id !== id));
   }, []);
 
   const handleLogout = async () => {
@@ -105,6 +117,7 @@ export function DoctorLayout() {
           notifications={notifications}
           onMarkNotificationRead={handleMarkNotificationRead}
           onMarkAllNotificationsRead={handleMarkAllNotificationsRead}
+          onDeleteNotification={handleDeleteNotification}
           onOpenMobileMenu={() => setMobileOpen(true)}
           onLogout={handleLogout}
         />
@@ -120,6 +133,7 @@ export function DoctorLayout() {
                   refreshDoctorShell,
                   handleMarkNotificationRead,
                   handleMarkAllNotificationsRead,
+                  handleDeleteNotification,
                 } satisfies DoctorLayoutOutletContext
               }
             />

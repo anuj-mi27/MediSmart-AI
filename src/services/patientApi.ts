@@ -16,7 +16,37 @@ export type MedicalRecordCategory =
   | 'DISCHARGE_SUMMARY'
   | 'GENERAL';
 export type ReminderStatus = 'ACTIVE' | 'COMPLETED' | 'PAUSED';
-export type NotificationType = 'APPOINTMENT' | 'ACCOUNT' | 'VERIFICATION' | 'GENERAL';
+export type NotificationType =
+  | 'APPOINTMENT'
+  | 'MEDICATION'
+  | 'REPORT'
+  | 'ACCOUNT'
+  | 'VERIFICATION'
+  | 'GENERAL';
+
+export interface NotificationPreferences {
+  appointmentNotifications: boolean;
+  medicationReminders: boolean;
+  reportNotifications: boolean;
+  accountNotifications: boolean;
+  inAppNotifications: boolean;
+  emailNotifications: boolean;
+  reminderLeadMinutes: number;
+  timezone: string;
+}
+
+export interface ReminderHistoryEntry {
+  id: string;
+  reminderId: string;
+  title: string;
+  medicineName: string | null;
+  dosage: string | null;
+  scheduledTime: string;
+  scheduledFor: string;
+  status: string;
+  notes: string | null;
+  triggeredAt: string;
+}
 
 export interface PatientProfileData {
   id: string;
@@ -84,6 +114,15 @@ export interface PatientReminder {
   notes: string | null;
   scheduledDate: string;
   scheduledTime: string;
+  isMedication?: boolean;
+  medicineName?: string | null;
+  dosage?: string | null;
+  frequency?: string;
+  startDate?: string | null;
+  endDate?: string | null;
+  timezone?: string;
+  lastTriggeredAt?: string | null;
+  historyCount?: number;
   status: ReminderStatus;
   createdAt: string;
   isSamplePreview?: boolean;
@@ -94,6 +133,7 @@ export interface PatientNotification {
   type: NotificationType;
   title: string;
   message: string;
+  actionUrl?: string | null;
   isRead: boolean;
   createdAt: string;
 }
@@ -188,6 +228,13 @@ export const patientApi = {
     notes?: string;
     scheduledDate: string;
     scheduledTime: string;
+    isMedication?: boolean;
+    medicineName?: string;
+    dosage?: string;
+    frequency?: 'ONCE' | 'DAILY' | 'TWICE_DAILY' | 'WEEKLY';
+    startDate?: string;
+    endDate?: string;
+    timezone?: string;
   }): Promise<{ reminder: PatientReminder; message: string }> {
     return patientFetch('/api/patient/reminders', {
       method: 'POST',
@@ -204,6 +251,13 @@ export const patientApi = {
       scheduledDate?: string;
       scheduledTime?: string;
       status?: ReminderStatus;
+      isMedication?: boolean;
+      medicineName?: string | null;
+      dosage?: string | null;
+      frequency?: 'ONCE' | 'DAILY' | 'TWICE_DAILY' | 'WEEKLY';
+      startDate?: string | null;
+      endDate?: string | null;
+      timezone?: string;
     }
   ): Promise<{ reminder: PatientReminder; message: string }> {
     return patientFetch(`/api/patient/reminders/${encodeURIComponent(id)}`, {
@@ -217,6 +271,22 @@ export const patientApi = {
     return patientFetch(`/api/patient/reminders/${encodeURIComponent(id)}`, {
       method: 'DELETE',
       includeCsrf: true,
+    });
+  },
+
+  getReminderHistory(reminderId?: string): Promise<{ history: ReminderHistoryEntry[] }> {
+    const query = reminderId ? `?reminderId=${encodeURIComponent(reminderId)}` : '';
+    return patientFetch(`/api/patient/reminders/history${query}`);
+  },
+
+  logReminderStatus(
+    id: string,
+    payload: { status: 'TAKEN' | 'SKIPPED'; scheduledFor?: string; notes?: string }
+  ): Promise<{ entry: ReminderHistoryEntry; message: string }> {
+    return patientFetch(`/api/patient/reminders/${encodeURIComponent(id)}/log`, {
+      method: 'POST',
+      includeCsrf: true,
+      body: payload,
     });
   },
 
@@ -235,6 +305,27 @@ export const patientApi = {
     return patientFetch('/api/patient/notifications/read-all', {
       method: 'POST',
       includeCsrf: true,
+    });
+  },
+
+  deleteNotification(id: string): Promise<{ message: string }> {
+    return patientFetch(`/api/patient/notifications/${encodeURIComponent(id)}`, {
+      method: 'DELETE',
+      includeCsrf: true,
+    });
+  },
+
+  getNotificationPreferences(): Promise<{ preferences: NotificationPreferences }> {
+    return patientFetch('/api/patient/notifications/preferences');
+  },
+
+  updateNotificationPreferences(
+    payload: Partial<NotificationPreferences>
+  ): Promise<{ preferences: NotificationPreferences; message: string }> {
+    return patientFetch('/api/patient/notifications/preferences', {
+      method: 'PUT',
+      includeCsrf: true,
+      body: payload,
     });
   },
 

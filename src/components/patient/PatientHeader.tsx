@@ -12,6 +12,7 @@ interface PatientHeaderProps {
   notifications: PatientNotification[];
   onMarkNotificationRead: (id: string) => void;
   onMarkAllNotificationsRead: () => void;
+  onDeleteNotification?: (id: string) => void;
   onOpenMobileMenu: () => void;
   onLogout: () => void;
 }
@@ -23,6 +24,7 @@ export function PatientHeader({
   notifications,
   onMarkNotificationRead,
   onMarkAllNotificationsRead,
+  onDeleteNotification,
   onOpenMobileMenu,
   onLogout,
 }: PatientHeaderProps) {
@@ -121,12 +123,21 @@ export function PatientHeader({
             </button>
 
             {notifOpen && (
-              <div className="absolute right-0 mt-2 w-[340px] max-w-[calc(100vw-2rem)] z-50">
+              <div className="absolute right-0 mt-2 w-[360px] max-w-[calc(100vw-2rem)] z-50">
                 <NotificationPanel
-                  notifications={notifications}
+                  notifications={notifications.slice(0, 6)}
                   onMarkRead={onMarkNotificationRead}
                   onMarkAllRead={onMarkAllNotificationsRead}
+                  onDelete={onDeleteNotification}
+                  showReadFilter={false}
                 />
+                <Link
+                  to="/patient/notifications"
+                  onClick={() => setNotifOpen(false)}
+                  className="mt-1.5 block rounded-lg border border-slate-200 bg-white py-2 text-center text-xs font-semibold text-teal-700 shadow-xs hover:bg-slate-50"
+                >
+                  Open full Notification Center →
+                </Link>
               </div>
             )}
           </div>

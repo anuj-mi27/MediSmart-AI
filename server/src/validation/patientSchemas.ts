@@ -68,6 +68,23 @@ export const createReminderSchema = z.object({
     .string()
     .trim()
     .regex(/^\d{2}:\d{2}$/, 'Please provide a valid time (HH:MM).'),
+  isMedication: z.boolean().optional(),
+  medicineName: z.string().trim().max(120, 'Medicine name cannot exceed 120 characters.').optional().or(z.literal('')),
+  dosage: z.string().trim().max(120, 'Dosage cannot exceed 120 characters.').optional().or(z.literal('')),
+  frequency: z.enum(['ONCE', 'DAILY', 'TWICE_DAILY', 'WEEKLY']).optional(),
+  startDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Please provide a valid start date (YYYY-MM-DD).')
+    .optional()
+    .or(z.literal('')),
+  endDate: z
+    .string()
+    .trim()
+    .regex(/^\d{4}-\d{2}-\d{2}$/, 'Please provide a valid end date (YYYY-MM-DD).')
+    .optional()
+    .or(z.literal('')),
+  timezone: z.string().trim().max(64).optional(),
 });
 
 export const updateReminderSchema = z
@@ -90,6 +107,44 @@ export const updateReminderSchema = z
       .regex(/^\d{2}:\d{2}$/, 'Please provide a valid time (HH:MM).')
       .optional(),
     status: z.enum(['ACTIVE', 'COMPLETED', 'PAUSED']).optional(),
+    isMedication: z.boolean().optional(),
+    medicineName: z.string().trim().max(120).optional().nullable(),
+    dosage: z.string().trim().max(120).optional().nullable(),
+    frequency: z.enum(['ONCE', 'DAILY', 'TWICE_DAILY', 'WEEKLY']).optional(),
+    startDate: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Please provide a valid start date (YYYY-MM-DD).')
+      .optional()
+      .nullable(),
+    endDate: z
+      .string()
+      .trim()
+      .regex(/^\d{4}-\d{2}-\d{2}$/, 'Please provide a valid end date (YYYY-MM-DD).')
+      .optional()
+      .nullable(),
+    timezone: z.string().trim().max(64).optional(),
+  })
+  .strict();
+
+export const logReminderStatusSchema = z
+  .object({
+    status: z.enum(['TAKEN', 'SKIPPED']),
+    scheduledFor: z.string().trim().max(40).optional(),
+    notes: z.string().trim().max(300).optional(),
+  })
+  .strict();
+
+export const updateNotificationPreferencesSchema = z
+  .object({
+    appointmentNotifications: z.boolean().optional(),
+    medicationReminders: z.boolean().optional(),
+    reportNotifications: z.boolean().optional(),
+    accountNotifications: z.boolean().optional(),
+    inAppNotifications: z.boolean().optional(),
+    emailNotifications: z.boolean().optional(),
+    reminderLeadMinutes: z.coerce.number().int().min(5).max(1440).optional(),
+    timezone: z.string().trim().min(1).max(64).optional(),
   })
   .strict();
 

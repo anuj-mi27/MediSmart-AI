@@ -16,6 +16,7 @@ import { authRouter } from './routes/authRoutes.js';
 import { doctorDiscoveryRouter } from './routes/doctorDiscoveryRoutes.js';
 import { doctorRouter } from './routes/doctorRoutes.js';
 import { patientRouter } from './routes/patientRoutes.js';
+import { notificationRouter } from './routes/notificationRoutes.js';
 import { protectedRouter } from './routes/protectedRoutes.js';
 import { doctorReportRouter, patientReportRouter } from './routes/reportRoutes.js';
 
@@ -84,6 +85,7 @@ export function createApp() {
   app.use('/api/doctor', doctorRouter);
   app.use('/api/reports', patientReportRouter);
   app.use('/api/admin', adminRouter);
+  app.use('/api/notifications', notificationRouter);
   app.use('/api/protected', protectedRouter);
 
   app.use('/api', (_req, res) => {

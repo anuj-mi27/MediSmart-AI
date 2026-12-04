@@ -60,10 +60,16 @@ import {
   doctorChangePasswordSchema,
   doctorDeletionRequestSchema,
   resubmitDoctorVerificationSchema,
+  updateDoctorNotificationPreferencesSchema,
   updateDoctorNotificationsSchema,
   updateDoctorProfileSchema,
   updateDoctorSettingsSchema,
 } from '../validation/doctorSchemas.js';
+import {
+  deleteDoctorNotification,
+  getUserNotificationPreferences,
+  updateUserNotificationPreferences,
+} from '../services/notificationService.js';
 
 export const doctorRouter = Router();
 
@@ -492,6 +498,34 @@ doctorRouter.put('/notifications', requireCsrfToken, async (req, res, next) => {
     const input = updateDoctorNotificationsSchema.parse(req.body);
     const result = await updateDoctorNotifications(req.authUser!.id, input);
     res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+doctorRouter.delete('/notifications/:id', requireCsrfToken, async (req, res, next) => {
+  try {
+    const result = await deleteDoctorNotification(req.authUser!.id, String(req.params.id));
+    res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+doctorRouter.get('/notifications/preferences', async (req, res, next) => {
+  try {
+    const preferences = await getUserNotificationPreferences(req.authUser!.id);
+    res.status(200).json({ preferences });
+  } catch (err) {
+    next(err);
+  }
+});
+
+doctorRouter.put('/notifications/preferences', requireCsrfToken, async (req, res, next) => {
+  try {
+    const input = updateDoctorNotificationPreferencesSchema.parse(req.body);
+    const preferences = await updateUserNotificationPreferences(req.authUser!.id, input);
+    res.status(200).json({ preferences, message: 'Notification preferences updated.' });
   } catch (err) {
     next(err);
   }

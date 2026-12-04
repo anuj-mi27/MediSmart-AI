@@ -42,6 +42,7 @@ import { PatientDashboardPage } from './pages/patient/PatientDashboardPage';
 import { PatientDoctorBookingPage } from './pages/patient/PatientDoctorBookingPage';
 import { PatientDoctorsPage } from './pages/patient/PatientDoctorsPage';
 import { PatientProfilePage } from './pages/patient/PatientProfilePage';
+import { PatientNotificationsPage } from './pages/patient/PatientNotificationsPage';
 import { PatientRecordsPage } from './pages/patient/PatientRecordsPage';
 import { PatientRemindersPage } from './pages/patient/PatientRemindersPage';
 import { PatientReportExplainerPage } from './pages/patient/PatientReportExplainerPage';
@@ -105,6 +106,7 @@ export default function App() {
               <Route path="records" element={<PatientRecordsPage />} />
               <Route path="report-explainer" element={<PatientReportExplainerPage />} />
               <Route path="reminders" element={<PatientRemindersPage />} />
+              <Route path="notifications" element={<PatientNotificationsPage />} />
               <Route path="profile" element={<PatientProfilePage />} />
               <Route path="settings" element={<PatientSettingsPage />} />
             </Route>

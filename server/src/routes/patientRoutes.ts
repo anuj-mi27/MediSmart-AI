@@ -60,9 +60,18 @@ import {
   changePasswordSchema,
   createReminderSchema,
   deletionRequestSchema,
+  logReminderStatusSchema,
+  updateNotificationPreferencesSchema,
   updatePatientProfileSchema,
   updateReminderSchema,
 } from '../validation/patientSchemas.js';
+import {
+  deletePatientNotification,
+  getUserNotificationPreferences,
+  listMedicationReminderHistory,
+  logMedicationReminderStatus,
+  updateUserNotificationPreferences,
+} from '../services/notificationService.js';
 
 export const patientRouter = Router();
 
@@ -391,10 +400,58 @@ patientRouter.delete('/reminders/:id', requireCsrfToken, async (req, res, next) 
   }
 });
 
+patientRouter.get('/reminders/history', async (req, res, next) => {
+  try {
+    const reminderId =
+      typeof req.query.reminderId === 'string' && req.query.reminderId.trim()
+        ? req.query.reminderId.trim()
+        : undefined;
+    const history = await listMedicationReminderHistory(req.authUser!.id, reminderId);
+    res.status(200).json({ history });
+  } catch (err) {
+    next(err);
+  }
+});
+
+patientRouter.post('/reminders/:id/log', requireCsrfToken, async (req, res, next) => {
+  try {
+    const input = logReminderStatusSchema.parse(req.body);
+    const entry = await logMedicationReminderStatus({
+      userId: req.authUser!.id,
+      reminderId: String(req.params.id),
+      status: input.status,
+      scheduledFor: input.scheduledFor,
+      notes: input.notes,
+    });
+    res.status(200).json({ entry, message: `Reminder marked as ${input.status.toLowerCase()}.` });
+  } catch (err) {
+    next(err);
+  }
+});
+
 patientRouter.get('/notifications', async (req, res, next) => {
   try {
     const notifications = await getPatientNotifications(req.authUser!.id);
     res.status(200).json({ notifications });
+  } catch (err) {
+    next(err);
+  }
+});
+
+patientRouter.get('/notifications/preferences', async (req, res, next) => {
+  try {
+    const preferences = await getUserNotificationPreferences(req.authUser!.id);
+    res.status(200).json({ preferences });
+  } catch (err) {
+    next(err);
+  }
+});
+
+patientRouter.put('/notifications/preferences', requireCsrfToken, async (req, res, next) => {
+  try {
+    const input = updateNotificationPreferencesSchema.parse(req.body);
+    const preferences = await updateUserNotificationPreferences(req.authUser!.id, input);
+    res.status(200).json({ preferences, message: 'Notification preferences updated.' });
   } catch (err) {
     next(err);
   }
@@ -412,6 +469,15 @@ patientRouter.patch('/notifications/:id/read', requireCsrfToken, async (req, res
 patientRouter.post('/notifications/read-all', requireCsrfToken, async (req, res, next) => {
   try {
     const result = await markAllNotificationsAsRead(req.authUser!.id);
+    res.status(200).json(result);
+  } catch (err) {
+    next(err);
+  }
+});
+
+patientRouter.delete('/notifications/:id', requireCsrfToken, async (req, res, next) => {
+  try {
+    const result = await deletePatientNotification(req.authUser!.id, String(req.params.id));
     res.status(200).json(result);
   } catch (err) {
     next(err);
