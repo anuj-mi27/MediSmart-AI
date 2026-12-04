@@ -98,6 +98,18 @@ class SupabasePrivateStorageProvider implements PrivateStorageProvider {
     return env.SUPABASE_STORAGE_BUCKET.trim() || 'medical-reports';
   }
 
+  private logStorageError(operation: 'upload' | 'download' | 'delete' | 'createBucket', bucket: string, error: unknown) {
+    if (env.NODE_ENV === 'test') return;
+    const errObj = (error ?? {}) as { statusCode?: string | number; status?: number; name?: string; message?: string };
+    console.error('[supabase-storage-error]', {
+      operation,
+      bucket,
+      statusCode: errObj.statusCode ?? errObj.status ?? null,
+      name: errObj.name ?? 'StorageError',
+      message: String(errObj.message ?? 'Unknown storage error').slice(0, 240),
+    });
+  }
+
   async saveFile(
     buffer: Buffer,
     options?: { prefix?: 'rec' | 'rep'; contentType?: string }
@@ -114,12 +126,29 @@ class SupabasePrivateStorageProvider implements PrivateStorageProvider {
     }
 
     const bucket = this.getBucketName();
-    const { error } = await admin.storage.from(bucket).upload(storageKey, buffer, {
+    const uploadOptions = {
       contentType: options?.contentType || 'application/octet-stream',
       upsert: false,
-    });
+    };
+
+    let { error } = await admin.storage.from(bucket).upload(storageKey, buffer, uploadOptions);
+
+    if (error && /bucket.*not found|not[_\s]?found/i.test(error.message ?? '')) {
+      const { error: bucketErr } = await admin.storage.createBucket(bucket, {
+        public: false,
+        fileSizeLimit: 10 * 1024 * 1024,
+        allowedMimeTypes: ['application/pdf', 'image/jpeg', 'image/png'],
+      });
+      if (bucketErr && !/already exists/i.test(bucketErr.message ?? '')) {
+        this.logStorageError('createBucket', bucket, bucketErr);
+      } else {
+        const retry = await admin.storage.from(bucket).upload(storageKey, buffer, uploadOptions);
+        error = retry.error;
+      }
+    }
 
     if (error) {
+      this.logStorageError('upload', bucket, error);
       throw new AppError(
         503,
         'Unable to store medical report securely in private storage.',
@@ -143,6 +172,7 @@ class SupabasePrivateStorageProvider implements PrivateStorageProvider {
     const bucket = this.getBucketName();
     const { data, error } = await admin.storage.from(bucket).download(storageKey);
     if (error || !data) {
+      if (error) this.logStorageError('download', bucket, error);
       throw new AppError(
         404,
         'Document content could not be found in private storage.',
@@ -165,7 +195,10 @@ class SupabasePrivateStorageProvider implements PrivateStorageProvider {
     }
 
     const bucket = this.getBucketName();
-    await admin.storage.from(bucket).remove([storageKey]).catch(() => undefined);
+    const { error } = await admin.storage.from(bucket).remove([storageKey]).catch((err) => ({ error: err }));
+    if (error) {
+      this.logStorageError('delete', bucket, error);
+    }
   }
 }
 
