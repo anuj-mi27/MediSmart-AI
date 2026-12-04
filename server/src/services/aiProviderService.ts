@@ -38,8 +38,26 @@ export function getAIProviderStatus(): AIProviderStatus {
   return {
     configured: apiKey.length > 0,
     provider: env.AI_PROVIDER,
-    model: env.AI_MODEL?.trim() || defaultModelForProvider(env.AI_PROVIDER),
+    model: resolveProviderModel(env.AI_PROVIDER, env.AI_MODEL),
   };
+}
+
+const OBSOLETE_GEMINI_MODELS = new Set([
+  'gemini-2.5-flash',
+  'gemini-2.0-flash',
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+]);
+
+function resolveProviderModel(provider: SupportedAIProvider, rawModel?: string): string {
+  const cleaned = (rawModel ?? '').trim().replace(/^models\//i, '');
+  if (!cleaned) {
+    return defaultModelForProvider(provider);
+  }
+  if (provider === 'gemini' && OBSOLETE_GEMINI_MODELS.has(cleaned)) {
+    return 'gemini-3.5-flash-lite';
+  }
+  return cleaned;
 }
 
 function defaultModelForProvider(provider: SupportedAIProvider): string {
@@ -50,7 +68,7 @@ function defaultModelForProvider(provider: SupportedAIProvider): string {
       return 'claude-3-5-haiku-latest';
     case 'gemini':
     default:
-      return 'gemini-2.5-flash';
+      return 'gemini-3.5-flash-lite';
   }
 }
 
@@ -376,7 +394,7 @@ export async function generateHealthAssistantCompletion(
 
   const apiKey = env.AI_API_KEY?.trim() || '';
   const provider = env.AI_PROVIDER;
-  const model = env.AI_MODEL?.trim() || defaultModelForProvider(provider);
+  const model = resolveProviderModel(provider, env.AI_MODEL);
 
   if (!apiKey) {
     throw new AppError(

@@ -440,9 +440,13 @@ describe('MediSmart AI Phase 8 — AI Health Assistant & Safety Controls', () =>
     expect(badModelRes.status).toBe(502);
     expect(badModelRes.body.error.code).toBe('AI_MODEL_NOT_FOUND');
 
-    // 3. Valid responses for all 4 health education prompts + stripped models/ prefix in URL
+    // 3. Obsolete gemini-2.5-flash / models/ prefix upgrades to gemini-3.5-flash-lite
+    const statusRes = await patient.agent.get('/api/ai/status');
+    expect(statusRes.status).toBe(200);
+    expect(statusRes.body.model).toBe('gemini-3.5-flash-lite');
+
     const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
-      expect(String(url)).toContain('/models/gemini-2.5-flash:generateContent');
+      expect(String(url)).toContain('/models/gemini-3.5-flash-lite:generateContent');
       return new Response(
         JSON.stringify({
           candidates: [

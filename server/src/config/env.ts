@@ -42,7 +42,7 @@ const envSchema = z.object({
     .transform((v) => v.trim().toLowerCase())
     .pipe(z.enum(['gemini', 'openai', 'anthropic'])),
   AI_API_KEY: z.string().optional().default(''),
-  AI_MODEL: z.string().optional().default('gemini-2.5-flash'),
+  AI_MODEL: z.string().optional().default('gemini-3.5-flash-lite'),
   AI_BASE_URL: z.string().optional().default(''),
   AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(20000),
   AI_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(100).max(4096).default(1200),
@@ -106,9 +106,23 @@ const resolvedAiApiKey =
       : process.env.ANTHROPIC_API_KEY?.trim()) ||
   '';
 
+const OBSOLETE_GEMINI_MODELS = new Set([
+  'gemini-2.5-flash',
+  'gemini-2.0-flash',
+  'gemini-1.5-flash',
+  'gemini-1.5-pro',
+]);
+
+const trimmedAiModel = raw.AI_MODEL.trim().replace(/^models\//i, '');
+const resolvedAiModel =
+  raw.AI_PROVIDER === 'gemini' && (!trimmedAiModel || OBSOLETE_GEMINI_MODELS.has(trimmedAiModel))
+    ? 'gemini-3.5-flash-lite'
+    : trimmedAiModel;
+
 export const env = {
   ...raw,
   AI_API_KEY: resolvedAiApiKey,
+  AI_MODEL: resolvedAiModel,
   APP_ORIGIN: resolvedAppOrigin,
   CORS_ORIGINS: raw.CORS_ORIGINS.trim() || resolvedAppOrigin,
   SUPABASE_URL: resolvedSupabaseUrl,
