@@ -35,12 +35,17 @@ const envSchema = z.object({
   EMAIL_FROM: z.string().default('MediSmart AI <no-reply@medismart-ai.example>'),
 
   // AI Health Assistant Provider Configuration (Backend-only secrets)
-  AI_PROVIDER: z.enum(['gemini', 'openai', 'anthropic']).default('gemini'),
+  AI_PROVIDER: z
+    .string()
+    .optional()
+    .default('gemini')
+    .transform((v) => v.trim().toLowerCase())
+    .pipe(z.enum(['gemini', 'openai', 'anthropic'])),
   AI_API_KEY: z.string().optional().default(''),
   AI_MODEL: z.string().optional().default('gemini-2.5-flash'),
   AI_BASE_URL: z.string().optional().default(''),
   AI_TIMEOUT_MS: z.coerce.number().int().min(1000).max(60000).default(20000),
-  AI_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(100).max(4096).default(800),
+  AI_MAX_OUTPUT_TOKENS: z.coerce.number().int().min(100).max(4096).default(1200),
 
   // Supabase Auth & Private Storage Configuration
   SUPABASE_URL: z.string().optional().default(''),
@@ -92,8 +97,18 @@ const resolvedSupabaseAnonKey = (
   ''
 );
 
+const resolvedAiApiKey =
+  raw.AI_API_KEY.trim() ||
+  (raw.AI_PROVIDER === 'gemini'
+    ? process.env.GEMINI_API_KEY?.trim()
+    : raw.AI_PROVIDER === 'openai'
+      ? process.env.OPENAI_API_KEY?.trim()
+      : process.env.ANTHROPIC_API_KEY?.trim()) ||
+  '';
+
 export const env = {
   ...raw,
+  AI_API_KEY: resolvedAiApiKey,
   APP_ORIGIN: resolvedAppOrigin,
   CORS_ORIGINS: raw.CORS_ORIGINS.trim() || resolvedAppOrigin,
   SUPABASE_URL: resolvedSupabaseUrl,

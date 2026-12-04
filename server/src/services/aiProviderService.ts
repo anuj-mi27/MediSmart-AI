@@ -54,19 +54,62 @@ function defaultModelForProvider(provider: SupportedAIProvider): string {
   }
 }
 
-function mapProviderHttpError(status: number, bodyText: string): AppError {
-  if (status === 429) {
+function sanitizeProviderBodySnippet(bodyText: string): string {
+  return bodyText
+    .replace(/AIza[A-Za-z0-9_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/sk-[A-Za-z0-9_-]{10,}/g, '[REDACTED_KEY]')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .slice(0, 240);
+}
+
+function mapProviderHttpError(
+  status: number,
+  bodyText: string,
+  meta?: { provider: SupportedAIProvider; model: string }
+): AppError {
+  if (env.NODE_ENV !== 'test') {
+    console.error('[ai-provider-error]', {
+      provider: meta?.provider,
+      model: meta?.model,
+      status,
+      detail: sanitizeProviderBodySnippet(bodyText),
+    });
+  }
+
+  if (
+    status === 429 ||
+    /quota|billing|resource_exhausted|rate[_\s]?limit|credit/i.test(bodyText)
+  ) {
     return new AppError(
       429,
-      'The AI service is currently experiencing high demand. Please wait a moment and try again.',
+      'The AI service is currently experiencing high demand or quota limits. Please wait a moment and try again.',
       'AI_RATE_LIMITED'
     );
   }
-  if (status === 401 || status === 403) {
+  if (
+    status === 401 ||
+    status === 403 ||
+    /api[_\s]?key[_\s]?(invalid|not valid)|invalid.*api[_\s]?key|permission_denied|unauthorized/i.test(
+      bodyText
+    )
+  ) {
     return new AppError(
       503,
       'AI provider authentication failed. Please verify the server AI_API_KEY configuration.',
       'AI_PROVIDER_AUTH_ERROR'
+    );
+  }
+  if (
+    status === 404 ||
+    /not[_\s]?found|is not supported for generateContent|model.*not found|does not exist/i.test(
+      bodyText
+    )
+  ) {
+    return new AppError(
+      502,
+      'The configured AI model is unavailable for this provider. Please verify AI_MODEL and AI_PROVIDER in server configuration.',
+      'AI_MODEL_NOT_FOUND'
     );
   }
   if (status === 400 && /token|length|context/i.test(bodyText)) {
@@ -120,7 +163,8 @@ async function callGeminiProvider(params: {
   const root = (
     params.baseUrl?.trim() || 'https://generativelanguage.googleapis.com/v1beta'
   ).replace(/\/+$/, '');
-  const url = `${root}/models/${encodeURIComponent(params.model)}:generateContent`;
+  const cleanModel = params.model.trim().replace(/^models\//i, '');
+  const url = `${root}/models/${encodeURIComponent(cleanModel)}:generateContent`;
 
   const response = await fetch(url, {
     method: 'POST',
@@ -145,6 +189,9 @@ async function callGeminiProvider(params: {
       generationConfig: {
         temperature: params.request.temperature ?? 0.35,
         maxOutputTokens: params.request.maxOutputTokens ?? env.AI_MAX_OUTPUT_TOKENS,
+        ...(cleanModel.startsWith('gemini-2.5-flash') && !params.request.responseMimeType
+          ? { thinkingConfig: { thinkingBudget: 0 } }
+          : {}),
         ...(params.request.responseMimeType
           ? { responseMimeType: params.request.responseMimeType }
           : {}),
@@ -154,7 +201,10 @@ async function callGeminiProvider(params: {
 
   if (!response.ok) {
     const text = await response.text().catch(() => '');
-    throw mapProviderHttpError(response.status, text);
+    throw mapProviderHttpError(response.status, text, {
+      provider: 'gemini',
+      model: cleanModel,
+    });
   }
 
   const data = (await response.json().catch(() => null)) as {
@@ -199,6 +249,9 @@ async function callOpenAIProvider(params: {
   ).replace(/\/+$/, '');
   const url = `${root}/chat/completions`;
 
+  const tokenLimit = params.request.maxOutputTokens ?? env.AI_MAX_OUTPUT_TOKENS;
+  const usesCompletionTokens = /^(o[1-9]|gpt-5)/i.test(params.model);
+
   const response = await fetch(url, {
     method: 'POST',
     headers: {
@@ -208,8 +261,10 @@ async function callOpenAIProvider(params: {
     signal: AbortSignal.timeout(params.request.timeoutMs ?? env.AI_TIMEOUT_MS),
     body: JSON.stringify({
       model: params.model,
-      temperature: 0.35,
-      max_tokens: params.request.maxOutputTokens ?? env.AI_MAX_OUTPUT_TOKENS,
+      temperature: params.request.temperature ?? 0.35,
+      ...(usesCompletionTokens
+        ? { max_completion_tokens: tokenLimit }
+        : { max_tokens: tokenLimit }),
       messages: [
         { role: 'system', content: params.request.systemPrompt },
         ...params.request.messages.map((m) => ({
@@ -222,7 +277,10 @@ async function callOpenAIProvider(params: {
 
   if (!response.ok) {
     const text = await response.text().catch(() => '');
-    throw mapProviderHttpError(response.status, text);
+    throw mapProviderHttpError(response.status, text, {
+      provider: 'openai',
+      model: params.model,
+    });
   }
 
   const data = (await response.json().catch(() => null)) as {
@@ -274,7 +332,10 @@ async function callAnthropicProvider(params: {
 
   if (!response.ok) {
     const text = await response.text().catch(() => '');
-    throw mapProviderHttpError(response.status, text);
+    throw mapProviderHttpError(response.status, text, {
+      provider: 'anthropic',
+      model: params.model,
+    });
   }
 
   const data = (await response.json().catch(() => null)) as {

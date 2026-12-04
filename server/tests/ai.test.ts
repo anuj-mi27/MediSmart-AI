@@ -392,4 +392,87 @@ describe('MediSmart AI Phase 8 — AI Health Assistant & Safety Controls', () =>
     }
     expect(hit429).toBe(true);
   });
+
+  it('normalizes Gemini models/ prefix, classifies 400 API_KEY_INVALID & 404 model errors, and answers health education prompts', async () => {
+    env.AI_PROVIDER = 'gemini';
+    env.AI_API_KEY = 'test-gemini-key';
+    env.AI_MODEL = 'models/gemini-2.5-flash';
+
+    const patient = await createAndLoginUser({
+      fullName: 'Diag Patient',
+      email: 'diag.ai@example.com',
+      phone: '+14155553099',
+      role: Role.PATIENT,
+    });
+
+    // 1. Gemini 400 API_KEY_INVALID -> 503 AI_PROVIDER_AUTH_ERROR
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({
+          error: {
+            code: 400,
+            message: 'API key not valid. Please pass a valid API key.',
+            status: 'INVALID_ARGUMENT',
+          },
+        }),
+        { status: 400 }
+      )
+    );
+
+    const badKeyRes = await patient.agent
+      .post('/api/ai/chat')
+      .set('X-CSRF-Token', patient.csrf)
+      .send({ message: 'Explain what blood pressure means.' });
+    expect(badKeyRes.status).toBe(503);
+    expect(badKeyRes.body.error.code).toBe('AI_PROVIDER_AUTH_ERROR');
+
+    // 2. 404 model not found -> 502 AI_MODEL_NOT_FOUND
+    vi.spyOn(globalThis, 'fetch').mockResolvedValueOnce(
+      new Response(
+        JSON.stringify({ error: { code: 404, message: 'models/bad-model is not found' } }),
+        { status: 404 }
+      )
+    );
+    const badModelRes = await patient.agent
+      .post('/api/ai/chat')
+      .set('X-CSRF-Token', patient.csrf)
+      .send({ message: 'Explain what blood pressure means.' });
+    expect(badModelRes.status).toBe(502);
+    expect(badModelRes.body.error.code).toBe('AI_MODEL_NOT_FOUND');
+
+    // 3. Valid responses for all 4 health education prompts + stripped models/ prefix in URL
+    const fetchMock = vi.spyOn(globalThis, 'fetch').mockImplementation(async (url) => {
+      expect(String(url)).toContain('/models/gemini-2.5-flash:generateContent');
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              content: {
+                parts: [{ text: 'Educational health explanation for your question.' }],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } }
+      );
+    });
+
+    const prompts = [
+      'Explain what blood pressure means.',
+      'What is the difference between viral and bacterial infections?',
+      'How does sleep affect the human body?',
+      'What questions should I ask my doctor about my test results?',
+    ];
+
+    for (const prompt of prompts) {
+      const okRes = await patient.agent
+        .post('/api/ai/chat')
+        .set('X-CSRF-Token', patient.csrf)
+        .send({ message: prompt });
+      expect(okRes.status).toBe(200);
+      expect(okRes.body.assistantMessage.content).toContain('Educational health explanation');
+    }
+
+    expect(fetchMock).toHaveBeenCalledTimes(4);
+  });
 });
